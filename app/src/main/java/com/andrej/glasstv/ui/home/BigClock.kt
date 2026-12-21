@@ -1,13 +1,15 @@
 package com.andrej.glasstv.ui.home
 
 import android.graphics.Typeface
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,12 +26,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.text.TextStyle
@@ -37,25 +35,33 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.andrej.glasstv.screensaver.ClockGlass
+import com.andrej.glasstv.screensaver.LocalStaticClockPreview
+import com.andrej.glasstv.screensaver.drawGlassShadow
 import com.andrej.glasstv.ui.DisplayFont
+import com.andrej.glasstv.ui.LocalReducedMotion
 import com.andrej.glasstv.ui.LocalScreenPx
+import com.andrej.glasstv.ui.Motion
 import com.andrej.glasstv.ui.TextFont
 import com.andrej.glasstv.ui.glass.Backdrop
 import com.andrej.glasstv.ui.glass.LocalBackdrop
 import com.andrej.glasstv.ui.textOutline
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val TimeStyle = TextStyle(
     fontFamily = DisplayFont,
     fontWeight = FontWeight.SemiBold,
-    fontSize = 168.sp,
-    letterSpacing = (-3.5).sp,
+    fontSize = 130.sp,
+    letterSpacing = (-3.0).sp,
     fontFeatureSettings = "tnum",
 )
 
 private val DateStyle = TextStyle(
     fontFamily = TextFont,
     fontWeight = FontWeight.SemiBold,
-    fontSize = 22.sp,
+    fontSize = 20.sp,
     color = Color.White.copy(alpha = 0.92f),
 )
 
@@ -65,6 +71,25 @@ private val DateStyle = TextStyle(
  */
 @Composable
 fun BigClock(time: String, date: String, glass: Boolean, modifier: Modifier = Modifier) {
+    val reduced = LocalReducedMotion.current
+    val timeAnim = remember { Animatable(0f) }
+    val dateAnim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        if (reduced) {
+            coroutineScope {
+                launch { timeAnim.animateTo(1f, tween(180, easing = Motion.StrongEaseOut)) }
+                launch { dateAnim.animateTo(1f, tween(180, easing = Motion.StrongEaseOut)) }
+            }
+        } else {
+            coroutineScope {
+                launch { timeAnim.animateTo(1f, tween(320, easing = Motion.StrongEaseOut)) }
+                launch {
+                    delay(50L)
+                    dateAnim.animateTo(1f, tween(260, easing = Motion.StrongEaseOut))
+                }
+            }
+        }
+    }
     val measurer = rememberTextMeasurer(cacheSize = 4)
     val layout = remember(time, measurer) { measurer.measure(time, TimeStyle) }
     val resolver = LocalFontFamilyResolver.current
@@ -82,39 +107,70 @@ fun BigClock(time: String, date: String, glass: Boolean, modifier: Modifier = Mo
     }
     val backdrop = LocalBackdrop.current
     val screen = LocalScreenPx.current
-    val origin = remember { mutableStateOf(Offset.Zero) }
+    val bright = backdrop?.bright == true
+    val staticPreview = LocalStaticClockPreview.current
+    val clockShadow = remember(outline, density.density, bright, staticPreview, time) {
+        ClockGlass.buildBigClockShadow(
+            outline.asAndroidPath(),
+            density.density,
+            strong = bright,
+            rasterScale = if (staticPreview) 0.25f else 0.5f,
+            cacheKey = "homeClock:$time:$bright:$staticPreview:${density.density}",
+        )
+    }
     val size = with(LocalDensity.current) { layout.size.width.toDp() to layout.size.height.toDp() }
     // Room around the numerals so the offscreen layer doesn't clip the soft shadow.
     val pad = 48.dp
 
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        val bright = backdrop?.bright == true
-        BasicText(date, style = DateStyle.copy(shadow = Shadow(Color.Black.copy(alpha = if (bright) 0.45f else 0.25f), Offset(0f, 1f), if (bright) 14f else 8f)))
+        BasicText(
+            date,
+            Modifier.graphicsLayer {
+                val p = dateAnim.value
+                alpha = p
+                if (!reduced) translationY = (1f - p) * 6.dp.toPx()
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            },
+            style = DateStyle.copy(shadow = Shadow(Color.Black.copy(alpha = if (bright) 0.55f else 0.35f), Offset(0f, 1.5f), if (bright) 16f else 10f)),
+        )
         Canvas(
             Modifier
                 .offset(y = (-12).dp - pad)
                 .size(size.first + pad * 2, size.second + pad * 2)
-                .onGloballyPositioned { origin.value = it.positionInRoot() }
                 // Rendered once per minute into its own layer; focus animations never repaint it.
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+                .graphicsLayer {
+                    if (!staticPreview) compositingStrategy = CompositingStrategy.Offscreen
+                    val p = timeAnim.value
+                    alpha = p
+                    if (!reduced) {
+                        val s = 0.95f + 0.05f * p
+                        scaleX = s
+                        scaleY = s
+                        translationY = (1f - p) * 10.dp.toPx()
+                    }
+                },
         ) {
             val p = pad.toPx()
-            translate(p, p) { drawClock(outline, layout.firstBaseline, glass, backdrop, screen, origin.value + Offset(p, p)) }
+            val origin = Offset((screen.width - layout.size.width) / 2f, 64.dp.toPx())
+            translate(p, p) { drawClock(outline, layout.firstBaseline, glass, backdrop, screen, origin, clockShadow) }
         }
     }
 }
 
-private fun DrawScope.drawClock(outline: Path, baseline: Float, glass: Boolean, backdrop: Backdrop?, screen: Size, origin: Offset) {
+private fun DrawScope.drawClock(
+    outline: Path,
+    baseline: Float,
+    glass: Boolean,
+    backdrop: Backdrop?,
+    screen: Size,
+    origin: Offset,
+    clockShadow: com.andrej.glasstv.screensaver.GlassShadowLayer?,
+) {
     val top = baseline - TimeStyle.fontSize.toPx() * 0.73f
     val height = baseline - top
 
-    // The numerals themselves are nearly invisible here; this pass only lays down the soft drop shadow.
-    val shadow = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.argb(5, 0, 0, 0)
-        val strength = if (backdrop?.bright == true) 0.5f else 0.32f
-        setShadowLayer(26.dp.toPx(), 0f, 6.dp.toPx(), android.graphics.Color.argb((strength * 255).toInt(), 0, 0, 0))
-    }
-    drawIntoCanvas { it.nativeCanvas.drawPath(outline.asAndroidPath(), shadow) }
+    // Pre-baked two-layer optical shadow clipped strictly outside the numeral outline.
+    drawGlassShadow(outline, clockShadow)
     if (!glass || backdrop == null) {
         drawPath(outline, Color.White.copy(alpha = 0.95f))
         return

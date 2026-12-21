@@ -4,9 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -69,6 +67,7 @@ import com.andrej.glasstv.data.AppEntry
 import com.andrej.glasstv.ui.Glyph
 import com.andrej.glasstv.ui.GlyphIcon
 import com.andrej.glasstv.ui.Link
+import com.andrej.glasstv.ui.LocalReducedMotion
 import com.andrej.glasstv.ui.LocalScreenPx
 import com.andrej.glasstv.ui.LocalStrings
 import com.andrej.glasstv.ui.Motion
@@ -193,10 +192,6 @@ private fun rectOf(t: Tile): Rect {
     return Rect(left, top, left + t.w * CELL + (t.w - 1) * GAP, top + t.h * CELL + (t.h - 1) * GAP)
 }
 
-/** Each tile drops into place with a soft settle, from the top-right corner outwards. */
-private val Rise = spring<Float>(dampingRatio = 0.76f, stiffness = 380f)
-private const val STAGGER_MS = 24L
-
 // The ping ring: good, slow, bad.
 private val PingGood = Color(0xFF30D158)
 private val PingSlow = Color(0xFFFFD60A)
@@ -221,6 +216,7 @@ fun BoxScope.ControlCenterPanel(model: ControlCenterModel, shown: Boolean, frost
     val glass = GlassApp.instance
     val context = LocalContext.current
     val strings = LocalStrings.current
+    val reduced = LocalReducedMotion.current
     var stats by remember { mutableStateOf(Stats()) }
     var wifiName by remember { mutableStateOf<String?>(null) }
     // The app the round button goes back to, as it is when the control center opens (kept while it goes).
@@ -247,7 +243,7 @@ fun BoxScope.ControlCenterPanel(model: ControlCenterModel, shown: Boolean, frost
         key(tile) {
             // From the top-right corner outwards.
             val order = (3 - (tile.col + tile.w - 1)) + tile.row
-            TileView(tile, focused = model.focus == tile, shown, 40L + order * STAGGER_MS, frost) { ink ->
+            TileView(tile, focused = model.focus == tile, shown, if (reduced) 0L else Motion.staggerMs(order, 19, 80), frost) { ink ->
                 when (tile) {
                     Tile.Power -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         GlyphIcon(Glyph.Power, Modifier.size(50.dp)) { ink }
@@ -313,7 +309,7 @@ fun BoxScope.ControlCenterPanel(model: ControlCenterModel, shown: Boolean, frost
     }
     val last = remember { arrayOf("") }
     if (caption != null) last[0] = caption
-    val captionAlpha by animateFloatAsState(if (shown && caption != null) 1f else 0f, tween(160), label = "ccCaption")
+    val captionAlpha by animateFloatAsState(if (shown && caption != null) 1f else 0f, tween(140, easing = Motion.StrongEaseOut), label = "ccCaption")
     BasicText(
         last[0],
         Modifier
@@ -321,6 +317,7 @@ fun BoxScope.ControlCenterPanel(model: ControlCenterModel, shown: Boolean, frost
             .width(GRID_W.dp)
             .graphicsLayer {
                 alpha = captionAlpha
+                translationY = if (reduced) 0f else (1f - captionAlpha) * -4.dp.toPx()
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             },
         style = CaptionStyle,
@@ -332,10 +329,15 @@ fun BoxScope.ControlCenterPanel(model: ControlCenterModel, shown: Boolean, frost
 @Composable
 private fun Header(shown: Boolean) {
     val context = LocalContext.current
+    val reduced = LocalReducedMotion.current
     val now by rememberMinute()
     val appear = remember { Animatable(0f) }
-    LaunchedEffect(shown) {
-        if (shown) appear.animateTo(1f, Rise) else appear.animateTo(0f, tween(130, easing = FastOutLinearInEasing))
+    LaunchedEffect(shown, reduced) {
+        if (shown) {
+            if (reduced) appear.animateTo(1f, tween(150, easing = Motion.StrongEaseOut)) else appear.animateTo(1f, Motion.Rise)
+        } else {
+            appear.animateTo(0f, tween(150, easing = Motion.StrongEaseOut))
+        }
     }
     Box(
         Modifier
@@ -343,7 +345,7 @@ private fun Header(shown: Boolean) {
             .size(GRID_W.dp, 38.dp)
             .graphicsLayer {
                 alpha = appear.value.coerceIn(0f, 1f)
-                translationY = (1f - appear.value) * -10.dp.toPx()
+                translationY = if (reduced) 0f else (1f - appear.value) * -10.dp.toPx()
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             },
     ) {
@@ -374,13 +376,14 @@ private fun TileView(
 ) {
     val rect = rectOf(tile)
     val screen = LocalScreenPx.current
+    val reduced = LocalReducedMotion.current
     val appear = remember { Animatable(0f) }
-    LaunchedEffect(shown) {
+    LaunchedEffect(shown, reduced) {
         if (shown) {
-            delay(delayMs)
-            appear.animateTo(1f, Rise)
+            if (!reduced && delayMs > 0L) delay(delayMs)
+            if (reduced) appear.animateTo(1f, tween(150, easing = Motion.StrongEaseOut)) else appear.animateTo(1f, Motion.Rise)
         } else {
-            appear.animateTo(0f, tween(130, easing = FastOutLinearInEasing))
+            appear.animateTo(0f, tween(150, easing = Motion.StrongEaseOut))
         }
     }
     val focusAnim by animateFloatAsState(if (focused) 1f else 0f, Motion.Focus, label = "ccFocus")
@@ -398,10 +401,10 @@ private fun TileView(
             .graphicsLayer {
                 val p = appear.value
                 alpha = p.coerceIn(0f, 1f)
-                val s = (0.9f + 0.1f * p) * (1f + grow * focusAnim)
+                val s = (if (reduced) 1f else 0.92f + 0.08f * p) * (1f + grow * focusAnim)
                 scaleX = s
                 scaleY = s
-                translationY = (1f - p) * -14.dp.toPx()
+                translationY = if (reduced) 0f else (1f - p) * -14.dp.toPx()
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
             .drawWithCache {
@@ -520,6 +523,7 @@ private fun AppButton(app: AppEntry?, ink: Color) {
 private fun SoundCapsule(volume: Volume, adjusting: Boolean, ink: Color) {
     val strings = LocalStrings.current
     val level by animateFloatAsState(volume.level, Motion.Highlight, label = "ccVolume")
+    val barAlpha by animateFloatAsState(if (adjusting) 1f else 0f, tween(150, easing = Motion.StrongEaseOut), label = "ccBarAlpha")
     Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         GlyphDisc({ drawGlyph(if (volume.muted) Glyph.SpeakerOff else Glyph.Speaker, it) }, disc = null, ink = ink)
         Spacer(Modifier.width(9.dp))
@@ -529,18 +533,30 @@ private fun SoundCapsule(volume: Volume, adjusting: Boolean, ink: Color) {
                 style = TitleStyle.copy(color = ink),
                 maxLines = 1,
             )
-            if (adjusting) {
-                Canvas(Modifier.padding(top = 6.dp).fillMaxWidth().height(6.dp)) {
+            Box {
+                BasicText(
+                    if (volume.muted) strings.muted else "${strings.volume} ${volume.percent}",
+                    Modifier.graphicsLayer {
+                        alpha = (1f - barAlpha).coerceIn(0f, 1f)
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                    },
+                    style = SubtitleStyle.copy(color = ink.copy(alpha = 0.62f)),
+                    maxLines = 1,
+                )
+                Canvas(
+                    Modifier
+                        .padding(top = 6.dp)
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .graphicsLayer {
+                            alpha = barAlpha.coerceIn(0f, 1f)
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                        },
+                ) {
                     val r = CornerRadius(size.height / 2f)
                     drawRoundRect(ink.copy(alpha = 0.2f), cornerRadius = r)
                     drawRoundRect(ink, size = Size(size.width * level.coerceIn(0f, 1f), size.height), cornerRadius = r)
                 }
-            } else {
-                BasicText(
-                    if (volume.muted) strings.muted else "${strings.volume} ${volume.percent}",
-                    style = SubtitleStyle.copy(color = ink.copy(alpha = 0.62f)),
-                    maxLines = 1,
-                )
             }
         }
     }
@@ -571,7 +587,11 @@ private fun Performance(stats: Stats, ink: Color) {
                 label = "PING ms",
                 ink = ink,
             )
-            Gauge(stats.ram, RamColor, "${(stats.ram * 100).roundToInt()}%", "RAM", ink)
+            // The ring shows the figure beside it, to the percent. Following every reading, it moved a
+            // fraction of a degree each second, and each of those 700 ms glides redrew the whole
+            // screen: an open control center kept the GPU as busy as an animation that never ends.
+            val percent = (stats.ram * 100).roundToInt()
+            Gauge(percent / 100f, RamColor, "$percent%", "RAM", ink)
         }
         Spacer(Modifier.weight(1f))
         Row(Modifier.fillMaxWidth()) {
@@ -595,7 +615,7 @@ private fun figure(mbps: Float) = if (mbps >= 9.95f) "${mbps.roundToInt()}" else
 
 @Composable
 private fun Gauge(value: Float?, color: Color, figure: String, label: String, ink: Color) {
-    val shown by animateFloatAsState(value ?: 0f, tween(700, easing = Motion.EaseOut), label = "ccGauge")
+    val shown by animateFloatAsState(value ?: 0f, tween(520, easing = Motion.StrongEaseOut), label = "ccGauge")
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {

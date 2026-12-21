@@ -113,8 +113,8 @@ class TvInputs(private val context: Context, private val prefs: Prefs) {
         val tv = infos.filter { it.isPassthroughInput }.map { it.serviceInfo.packageName }.toSet()
         val names = prefs.inputNames
         return infos.filter { it.parentId == null && it.serviceInfo.packageName in tv }.map { port ->
-            val portName = port.loadLabel(context).toString()
-            val device = infos.firstOrNull { it.parentId == port.id }?.let(::label)?.takeIf { it != portName }
+            val portName = port.loadLabel(context)?.toString()?.takeIf { it.isNotBlank() } ?: port.id.substringAfterLast('/')
+            val device = infos.firstOrNull { it.parentId == port.id }?.let(::label)?.takeIf { it.isNotBlank() && it != portName }
             val name = names[port.id] ?: port.loadCustomLabel(context)?.toString()?.takeIf { it.isNotBlank() } ?: device ?: portName
             val kind = when (port.type) {
                 TvInputInfo.TYPE_TUNER -> InputKind.Tuner
@@ -128,7 +128,7 @@ class TvInputs(private val context: Context, private val prefs: Prefs) {
     }
 
     private fun label(info: TvInputInfo) =
-        (info.loadCustomLabel(context)?.takeIf { it.isNotBlank() } ?: info.loadLabel(context)).toString()
+        (info.loadCustomLabel(context)?.takeIf { it.isNotBlank() } ?: info.loadLabel(context))?.toString().orEmpty()
 
     /** The made-up inputs, under the household's names for them, as the real ones are. */
     private fun demoList() = DEMO.map { input ->

@@ -22,9 +22,9 @@
     </style>
 
     <style name="FadeWindow" parent="@android:style/Animation.Activity">
-        <item name="android:activityOpenEnterAnimation">@android:anim/fade_in</item>
-        <item name="android:activityOpenExitAnimation">@android:anim/fade_out</item>
-        <item name="android:activityCloseEnterAnimation">@android:anim/fade_in</item>
-        <item name="android:activityCloseExitAnimation">@android:anim/fade_out</item>
+        <item name="android:activityOpenEnterAnimation">@anim/saver_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/saver_exit</item>
+        <item name="android:activityCloseEnterAnimation">@anim/saver_enter</item>
+        <item name="android:activityCloseExitAnimation">@anim/saver_exit</item>
     </style>
 </resources>

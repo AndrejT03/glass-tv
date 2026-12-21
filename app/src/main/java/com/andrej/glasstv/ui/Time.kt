@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -54,3 +55,11 @@ fun formatTime(context: Context, millis: Long): String =
 fun formatDate(strings: Strings, millis: Long): String =
     SimpleDateFormat(strings.datePattern, strings.locale).format(Date(millis))
         .replaceFirstChar { it.titlecase(strings.locale) }
+
+fun formatShortDate(strings: Strings, millis: Long): String {
+    val cal = Calendar.getInstance().apply { timeInMillis = millis }
+    val dow = strings.shortWeekdays.getOrElse(cal.get(Calendar.DAY_OF_WEEK) - 1) { "" }
+    val day = cal.get(Calendar.DAY_OF_MONTH)
+    val mon = strings.shortMonths.getOrElse(cal.get(Calendar.MONTH)) { "" }
+    return "$dow, $day $mon"
+}

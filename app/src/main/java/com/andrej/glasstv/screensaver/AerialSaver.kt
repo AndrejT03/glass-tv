@@ -52,6 +52,7 @@ import com.andrej.glasstv.GlassApp
 import com.andrej.glasstv.ui.TextFont
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -82,27 +83,35 @@ internal val PoiStyle = TextStyle(
 @Composable
 fun AerialSaver(uhd: Boolean, clock: SaverClock, skips: Flow<Int>, fast: Boolean, onFail: () -> Unit) {
     val context = LocalContext.current
+    var shot by remember { mutableIntStateOf(0) }
     val aerials by produceState<List<Aerial>?>(null) {
         val start = SystemClock.uptimeMillis()
         value = withContext(Dispatchers.IO) { AerialCache.order(context, loadAerials(context)) { aerialUrl(it, uhd) } }
         Log.i(TAG, "Aerials ordered in ${SystemClock.uptimeMillis() - start} ms")
     }
-    val list = aerials
-    if (list == null) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) { SaverClockOverlay(clock, shot = 0) }
-        return
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        val list = aerials
+        if (list != null) {
+            AerialPlayback(list, uhd, skips, fast, onShot = { shot++ }, onFail = onFail)
+        }
+        SaverClockOverlay(clock, shot)
     }
-    AerialPlayback(list, uhd, clock, skips, fast, onFail)
 }
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun AerialPlayback(aerials: List<Aerial>, uhd: Boolean, clock: SaverClock, skips: Flow<Int>, fast: Boolean, onFail: () -> Unit) {
+private fun AerialPlayback(
+    aerials: List<Aerial>,
+    uhd: Boolean,
+    skips: Flow<Int>,
+    fast: Boolean,
+    onShot: () -> Unit,
+    onFail: () -> Unit,
+) {
     val context = LocalContext.current
     val veil = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
     var poi by remember { mutableStateOf<String?>(null) }
-    var shot by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf(false) }
     // Until the first video frame arrives (a slow network, a cold cache) an aerial still holds
     // the screen, so the saver never opens on black. After a cut, the next shot's own still (when
@@ -135,12 +144,27 @@ private fun AerialPlayback(aerials: List<Aerial>, uhd: Boolean, clock: SaverCloc
         // been at the last cut.
         val frames = AtomicInteger()
         var framesAtCut = 0
+        var pendingClockMove = false
+        var fallbackJob: Job? = null
+        var moveJob: Job? = null
+
+        fun scheduleClockMove(delayMs: Long) {
+            if (!pendingClockMove) return
+            pendingClockMove = false
+            fallbackJob?.cancel()
+            moveJob?.cancel()
+            moveJob = scope.launch {
+                if (delayMs > 0L) delay(delayMs)
+                onShot()
+            }
+        }
 
         // The shot on screen has a picture: the still or the black in front of it dissolves away.
         fun reveal(fromBlack: Boolean = false) {
             errors = 0
             playing = true
             waiting = false
+            scheduleClockMove(180L)
             scope.launch {
                 if (fromBlack) {
                     veil.snapTo(1f)
@@ -178,11 +202,21 @@ private fun AerialPlayback(aerials: List<Aerial>, uhd: Boolean, clock: SaverCloc
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 cutAt = SystemClock.uptimeMillis()
                 framesAtCut = frames.get()
-                shot++
+                pendingClockMove = reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
+                fallbackJob?.cancel()
                 if (pictureOf == player.currentMediaItemIndex) {
                     Log.i(TAG, "Cut to ${mediaItem?.mediaId} (reason $reason), its picture already there")
                     reveal(fromBlack = true)
                     return
+                }
+                if (pendingClockMove) {
+                    fallbackJob = scope.launch {
+                        delay(750L)
+                        if (pendingClockMove) {
+                            pendingClockMove = false
+                            onShot()
+                        }
+                    }
                 }
                 Log.i(TAG, "Cut to ${mediaItem?.mediaId} (reason $reason)")
                 waiting = true
@@ -195,6 +229,7 @@ private fun AerialPlayback(aerials: List<Aerial>, uhd: Boolean, clock: SaverCloc
                     if (!waiting) return@launch
                     still = image
                     stillAlpha.snapTo(1f)
+                    scheduleClockMove(140L)
                     veil.animateTo(0f, tween(500, easing = LinearEasing))
                 }
             }
@@ -242,6 +277,8 @@ private fun AerialPlayback(aerials: List<Aerial>, uhd: Boolean, clock: SaverCloc
             released = true
             val start = SystemClock.uptimeMillis()
             guard.cancel()
+            fallbackJob?.cancel()
+            moveJob?.cancel()
             player.removeListener(listener)
             player.removeAnalyticsListener(pictures)
             player.release()
@@ -322,15 +359,14 @@ private fun AerialPlayback(aerials: List<Aerial>, uhd: Boolean, clock: SaverCloc
         ) { text ->
             if (text != null) BasicText(text, Modifier.widthIn(max = 700.dp), style = PoiStyle, maxLines = 2)
         }
-        SaverClockOverlay(clock, shot)
     }
 }
 
-/** The clock over an aerial: like tvOS 26, it changes place with each shot. */
+/** The clock over an aerial: like tvOS 26, it glides to a new place as each shot reveals. */
 @Composable
 private fun SaverClockOverlay(clock: SaverClock, shot: Int) {
     when (clock) {
-        SaverClock.Big -> MovingClock(listOf(ClockLayout.Center, ClockLayout.StackRight, ClockLayout.StackLeft)[shot % 3], 1500)
+        SaverClock.Big -> MovingClock(listOf(ClockLayout.StackLeft, ClockLayout.StackRight, ClockLayout.Center)[shot.mod(3)], 950)
         SaverClock.Small -> SmallClock(shot)
         SaverClock.Off -> Unit
     }

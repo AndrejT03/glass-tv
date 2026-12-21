@@ -23,6 +23,7 @@ import kotlin.math.sin
 enum class Glyph {
     Screensaver, Television, Sliders, Gear, Move, Hide, Info, Trash, Eye, Hdmi, Antenna, Rca, ChevronDown,
     Power, Toggles, Speaker, SpeakerOff, Bluetooth, Lightbulb, LightbulbOn, Back, Checkmark, HifiSpeaker,
+    Sparkles, Clock,
 }
 
 @Composable
@@ -184,6 +185,26 @@ fun DrawScope.drawGlyph(glyph: Glyph, color: Color) {
             drawRoundRect(color, p(5.5f, 2.5f), Size(13f * k, 19f * k), CornerRadius(2.8f * k), style = stroke)
             drawCircle(color, 1.5f * k, p(12f, 7f))
             drawCircle(color, 3.4f * k, p(12f, 14.8f), style = Stroke(1.7f * k))
+        }
+        // SF Symbols "sparkles": a large four-point star paired with two small twinkles.
+        Glyph.Sparkles -> {
+            fun star(cx: Float, cy: Float, outer: Float, inner: Float) = Path().apply {
+                moveTo(cx * k, (cy - outer) * k)
+                quadraticTo((cx + inner) * k, (cy - inner) * k, (cx + outer) * k, cy * k)
+                quadraticTo((cx + inner) * k, (cy + inner) * k, cx * k, (cy + outer) * k)
+                quadraticTo((cx - inner) * k, (cy + inner) * k, (cx - outer) * k, cy * k)
+                quadraticTo((cx - inner) * k, (cy - inner) * k, cx * k, (cy - outer) * k)
+                close()
+            }
+            drawPath(star(10.5f, 13.0f, 7.2f, 1.4f), color)
+            drawPath(star(18.6f, 6.2f, 3.4f, 0.7f), color)
+            drawPath(star(18.2f, 17.6f, 2.2f, 0.45f), color)
+        }
+        // SF Symbols "clock": clean circle with hour and minute hands.
+        Glyph.Clock -> {
+            drawCircle(color, 9.5f * k, p(12f, 12f), style = stroke)
+            line(12f, 6.6f, 12f, 12.1f)
+            line(12f, 12.1f, 15.8f, 14.3f)
         }
     }
 }

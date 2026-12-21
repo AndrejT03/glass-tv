@@ -13,6 +13,9 @@ import androidx.compose.ui.graphics.asComposePath
 fun textOutline(paint: Paint, text: String): Pair<Path, Float> {
     val raw = android.graphics.Path()
     paint.getTextPath(text, 0, text.length, 0f, 0f, raw)
-    val merged = android.graphics.Path().apply { op(raw, android.graphics.Path.Op.UNION) }
+    val merged = android.graphics.Path().apply {
+        op(raw, android.graphics.Path.Op.UNION)
+        fillType = android.graphics.Path.FillType.EVEN_ODD
+    }
     return merged.asComposePath() to paint.measureText(text)
 }

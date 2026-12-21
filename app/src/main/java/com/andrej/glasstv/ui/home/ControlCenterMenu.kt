@@ -16,7 +16,6 @@ import com.andrej.glasstv.controlcenter.ControlCenterPanel
 import com.andrej.glasstv.controlcenter.drawControlShade
 import com.andrej.glasstv.controlcenter.drawControlShadeOf
 import com.andrej.glasstv.ui.Motion
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -43,12 +42,11 @@ fun BoxScope.ControlCenterMenu(c: HomeController, frost: Frost) {
             composed = true
             frost.holding = true
             frost.capture()
-            launch { frost.amount.animateTo(1f, tween(260, easing = Motion.EaseOut)) }
+            launch { frost.amount.animateTo(1f, tween(220, easing = Motion.StrongEaseOut)) }
             shown = true
         } else if (present) {
             shown = false
-            delay(50)
-            frost.amount.animateTo(0f, tween(240))
+            frost.amount.animateTo(0f, tween(190, easing = Motion.StrongEaseOut))
             frost.clear()
             frost.holding = false
             present = false

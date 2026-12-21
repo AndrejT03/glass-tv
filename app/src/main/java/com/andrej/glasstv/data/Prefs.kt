@@ -17,12 +17,23 @@ class Prefs(context: Context) {
     var wallpaper by string("wallpaper", "aerial")
     var clockStyle by string("clock_style", "glass")      // glass | solid
     var language by string("language", "mk")              // mk | en
-    var saver by string("saver", "aerial")                // aerial | landscapes | portraits | dynamic | liquid | standby
+    var saver by string("saver", "aerial")                // aerial | landscapes | portraits | dynamic | liquid | flow | typograph | nike | reflections | prism | standby
     var dynamicWallpaper by string("dynamic_wallpaper", "all") // a dynamic desktop picture's id, or all (in turn)
     var idleMinutes by int("idle_minutes", 5)             // 0 = never
     var aerialQuality by string("aerial_quality", "hd")   // hd (1080p HEVC) | uhd (4K HEVC)
     // big (tvOS 26 numerals) | small (time and date in the corner) | off; was a plain on/off switch
     var saverClock by string("saver_clock_style", if (sp.getBoolean("saver_clock", true)) "big" else "off")
+    /** Screen saver clock face: tvos | flow | typograph | nike | analog | utility. */
+    var saverClockFace by string("saver_clock_face", "tvos")
+    /** Screen saver clock material: glass | solid (applies to both big and small clocks). */
+    var saverClockMaterial by string("saver_clock_material", "glass")
+    /** Reflections screen saver metallic finish (16 Apple Watch metallic & anodized finishes). */
+    var reflectionsColor by string("reflections_color", "iridescent")
+    /** Prism screen saver luminous fluted-glass finish (10 curated colorways). */
+    var prismColor by string("prism_color", "solstice")
+    var flowColor by string("flow_color", "chartreuse")
+    var typographColor by string("typograph_color", "abyss")
+    var nikeColor by string("nike_color", "white")
     var sounds by bool("sounds", true)
 
     /** The household's name for the TV, set from the iPhone app; blank for the system's own. */

@@ -41,6 +41,8 @@ class AppEntry(
     val system: Boolean,
     /** 5:3 tvOS-style tile artwork, as big as a fully focused tile on this screen (so never upscaled). */
     val art: ImageBitmap,
+    /** The icon as it rests on the home screen, shaped and rimmed, as one picture (restingTile); null where none was made. */
+    val rest: ImageBitmap? = null,
     /** Last install/update time, so derived artwork (the Top Shelf) is rebuilt after updates. */
     val updated: Long = 0L,
 ) {
@@ -50,8 +52,16 @@ class AppEntry(
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
 }
 
-/** @param artWidth tile artwork width in pixels: a fully focused tile on this screen. */
-class AppsRepository(private val context: Context, private val prefs: Prefs, private val artWidth: Int) {
+/**
+ * @param artWidth tile artwork width in pixels: a fully focused tile on this screen.
+ * @param resting draws an icon at rest from its artwork (restingTile), on this screen's scale.
+ */
+class AppsRepository(
+    private val context: Context,
+    private val prefs: Prefs,
+    private val artWidth: Int,
+    private val resting: (Bitmap) -> Bitmap,
+) {
     var all by mutableStateOf<List<AppEntry>>(emptyList())
         private set
 
@@ -59,7 +69,7 @@ class AppsRepository(private val context: Context, private val prefs: Prefs, pri
     var demo = false
 
     private val mutex = Mutex()
-    private val artCache = ConcurrentHashMap<String, ImageBitmap>()
+    private val artCache = ConcurrentHashMap<String, TileArt>()
     private val artHeight = artWidth * 3 / 5
 
     /** Packages with sharp 800x480 tile art in assets/tiles, rebuilt from their banners by tools/make_tiles.py. */
@@ -100,7 +110,7 @@ class AppsRepository(private val context: Context, private val prefs: Prefs, pri
                     val component = ComponentName(ai.packageName, ai.name)
                     val key = component.flattenToShortString()
                     val updated = runCatching { pm.getPackageInfo(ai.packageName, 0).lastUpdateTime }.getOrDefault(0L)
-                    val art = artCache.getOrPut("$key@$updated") { renderArt(pm, ri, leanback = true).asImageBitmap() }
+                    val art = artCache.getOrPut("$key@$updated") { renderArt(pm, ri, leanback = true) }
                     AppEntry(
                         key = key,
                         packageName = ai.packageName,
@@ -108,7 +118,8 @@ class AppsRepository(private val context: Context, private val prefs: Prefs, pri
                         component = component,
                         leanback = true,
                         system = ai.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM != 0,
-                        art = art,
+                        art = art.art,
+                        rest = art.rest,
                         updated = updated,
                     )
                 }
@@ -154,10 +165,16 @@ class AppsRepository(private val context: Context, private val prefs: Prefs, pri
         }
     }
 
-    private fun renderArt(pm: PackageManager, ri: ResolveInfo, leanback: Boolean): Bitmap {
+    private class TileArt(val art: ImageBitmap, val rest: ImageBitmap?)
+
+    private fun renderArt(pm: PackageManager, ri: ResolveInfo, leanback: Boolean): TileArt {
         val bmp = designedArt(ri.activityInfo.packageName) ?: drawnArt(pm, ri, leanback)
-        if (Build.VERSION.SDK_INT < 28) return bmp
-        return bmp.copy(Bitmap.Config.HARDWARE, false).also { bmp.recycle() }
+        val rest = runCatching { resting(bmp) }.getOrNull()
+        if (Build.VERSION.SDK_INT < 28) return TileArt(bmp.asImageBitmap(), rest?.asImageBitmap())
+        // Both on the GPU from here, off the main thread: nothing is uploaded while the home screen draws.
+        val restGpu = rest?.let { r -> r.copy(Bitmap.Config.HARDWARE, false)?.also { r.recycle() } ?: r }
+        val artGpu = bmp.copy(Bitmap.Config.HARDWARE, false)?.also { bmp.recycle() } ?: bmp
+        return TileArt(artGpu.asImageBitmap(), restGpu?.asImageBitmap())
     }
 
     /** The app's sharp tile art, halved step by step down to size so it stays as crisp as the source. */

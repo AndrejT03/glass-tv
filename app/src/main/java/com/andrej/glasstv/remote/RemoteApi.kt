@@ -25,10 +25,16 @@ import com.andrej.glasstv.quicksettings.QuickAction
 import com.andrej.glasstv.quicksettings.QuickSettingsOverlay
 import com.andrej.glasstv.quicksettings.SleepTimer
 import com.andrej.glasstv.screensaver.DYNAMIC_ALL
+import com.andrej.glasstv.screensaver.FlowPalette
+import com.andrej.glasstv.screensaver.NikePalette
+import com.andrej.glasstv.screensaver.PrismFinish
+import com.andrej.glasstv.screensaver.ReflectionsFinish
 import com.andrej.glasstv.screensaver.SAVERS
+import com.andrej.glasstv.screensaver.SaverClockFace
 import com.andrej.glasstv.screensaver.SUN_LATITUDE
 import com.andrej.glasstv.screensaver.SUN_LONGITUDE
 import com.andrej.glasstv.screensaver.ShowingSaver
+import com.andrej.glasstv.screensaver.TypographPalette
 import com.andrej.glasstv.ui.EN
 import com.andrej.glasstv.ui.Strings
 import com.andrej.glasstv.ui.glass.WALLPAPERS
@@ -256,6 +262,13 @@ internal class RemoteApi(private val app: GlassApp, private val pairing: Pairing
             choice("aerialQuality", s.quality, p.aerialQuality, listOf("hd" to "1080p", "uhd" to "4K")),
             dynamicChoice(s),
             choice("saverClock", s.saverClock, p.saverClock, listOf("big" to s.clockBig, "small" to s.clockSmall, "off" to s.off)),
+            choice("saverClockFace", s.saverClockFace, p.saverClockFace, SaverClockFace.IDS.map { it to (s.clockFaces[it] ?: it) }),
+            choice("saverClockMaterial", s.saverClockMaterial, p.saverClockMaterial, listOf("glass" to s.clockGlass, "solid" to s.clockSolid)),
+            choice("reflectionsColor", s.reflectionsFinish, p.reflectionsColor, ReflectionsFinish.IDS.map { it to (s.reflectionsColors[it] ?: it) }),
+            choice("prismColor", s.prismFinish, p.prismColor, PrismFinish.IDS.map { it to (s.prismColors[it] ?: it) }),
+            choice("flowColor", s.flowFinish, p.flowColor, FlowPalette.IDS.map { it to (s.flowPalettes[it] ?: it) }),
+            choice("typographColor", s.typographFinish, p.typographColor, TypographPalette.IDS.map { it to (s.typographPalettes[it] ?: it) }),
+            choice("nikeColor", s.nikeFinish, p.nikeColor, NikePalette.IDS.map { it to (s.nikePalettes[it] ?: it) }),
             choice("sounds", s.sounds, if (p.sounds) "on" else "off", listOf("on" to s.on, "off" to s.off)),
             choice("language", s.language, p.language, listOf("mk" to "Македонски", "en" to "English")),
         )
@@ -275,6 +288,13 @@ internal class RemoteApi(private val app: GlassApp, private val pairing: Pairing
             "aerialQuality" -> p.aerialQuality = value
             "dynamicWallpaper" -> p.dynamicWallpaper = value
             "saverClock" -> p.saverClock = value
+            "saverClockFace" -> p.saverClockFace = value
+            "saverClockMaterial" -> p.saverClockMaterial = value
+            "reflectionsColor" -> p.reflectionsColor = value
+            "prismColor" -> p.prismColor = value
+            "flowColor" -> p.flowColor = value
+            "typographColor" -> p.typographColor = value
+            "nikeColor" -> p.nikeColor = value
             "sounds" -> p.sounds = value == "on"
             "language" -> p.language = value
         }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,11 +98,11 @@ fun DynamicSaver(choice: String, clock: SaverClock, skips: Flow<Int>, fast: Bool
     // A new frame dissolves in only once it is decoded, over the one on screen: two layers at most.
     LaunchedEffect(wallpaper, frame) {
         if (wallpaper == null || frame == null) return@LaunchedEffect
-        val image = photos.get(store.tvFrame(wallpaper, frame)) ?: return@LaunchedEffect
+        val photo = photos.getPhoto(store.tvFrame(wallpaper, frame)) ?: return@LaunchedEffect
         // Stepping again mid-dissolve: whichever is more on screen is the one that leaves.
         leaving = if (fade.value < 0.5f && leaving != null) leaving else shown
         val sunMoved = leaving?.wallpaper === wallpaper
-        val still = Still(image, wallpaper, LAYOUTS[shots.mod(LAYOUTS.size)], "${wallpaper.name}  ·  ${strings.dayParts[DayPart.of(sun).ordinal]}")
+        val still = Still(photo.image, photo.backdrop, wallpaper, LAYOUTS[shots.mod(LAYOUTS.size)], "${wallpaper.name}  ·  ${strings.dayParts[DayPart.of(sun).ordinal]}")
         shots++
         shown = still
         launch { still.settle.animateTo(1f, tween(SETTLE_MS, easing = LinearOutSlowInEasing)) }
@@ -109,7 +110,7 @@ fun DynamicSaver(choice: String, clock: SaverClock, skips: Flow<Int>, fast: Bool
         launch {
             for (step in intArrayOf(1, -1)) {
                 val next = all[(index + step).mod(all.size)]
-                photos.get(store.tvFrame(next, next.frameFor(sun)))
+                photos.getPhoto(store.tvFrame(next, next.frameFor(sun)))
             }
         }
         fade.snapTo(0f)
@@ -150,19 +151,33 @@ fun DynamicSaver(choice: String, clock: SaverClock, skips: Flow<Int>, fast: Bool
         when (clock) {
             // As in Landscapes: the clock moves in the same dissolve as the picture.
             SaverClock.Big -> {
-                val from = leaving?.layout
-                val to = shown?.layout
-                if (from != null && from != to) FadingClock(from) { 1f - fade.value }
-                if (to != null) FadingClock(to) { if (from == null || from == to) 1f else fade.value }
+                val from = leaving
+                val to = shown
+                if (from != null && to != null && from.layout != to.layout) {
+                    CompositionLocalProvider(LocalSaverBackdrop provides from.backdrop) {
+                        FadingClock(from.layout, entering = false, animateMount = false) { 1f - fade.value }
+                    }
+                }
+                if (to != null) {
+                    CompositionLocalProvider(LocalSaverBackdrop provides to.backdrop) {
+                        FadingClock(to.layout, entering = true, animateMount = true) { if (from == null || from.layout == to.layout) 1f else fade.value }
+                    }
+                }
             }
-            SaverClock.Small -> SmallClock(shots)
+            SaverClock.Small -> CompositionLocalProvider(LocalSaverBackdrop provides shown?.backdrop) { SmallClock(shots) }
             SaverClock.Off -> Unit
         }
     }
 }
 
 /** A frame on screen: which picture it is, where the clock goes with it, and its caption. */
-private class Still(val image: ImageBitmap, val wallpaper: DynamicWallpaper, val layout: ClockLayout, val caption: String) {
+private class Still(
+    val image: ImageBitmap,
+    val backdrop: SaverBackdrop,
+    val wallpaper: DynamicWallpaper,
+    val layout: ClockLayout,
+    val caption: String,
+) {
     val settle = Animatable(SETTLE_FROM)
 }
 

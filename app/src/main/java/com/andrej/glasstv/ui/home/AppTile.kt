@@ -1,12 +1,13 @@
 package com.andrej.glasstv.ui.home
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloat
@@ -48,6 +49,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.andrej.glasstv.data.AppEntry
+import com.andrej.glasstv.ui.LocalReducedMotion
 import com.andrej.glasstv.ui.Motion
 import com.andrej.glasstv.ui.TextFont
 import com.andrej.glasstv.ui.damageBounds
@@ -81,6 +84,9 @@ private val LabelStyle = TextStyle(
 /** Labels over the grid's light grey: dark, without the shadow they need over art. */
 private val LabelOnLightStyle = LabelStyle.copy(shadow = null)
 private val LabelDark = Color(0xFF2C2C2E)
+
+/** An icon springing back from the edge it was pushed against (dp; settled within a fifth of a pixel). */
+private val Nudge = spring(dampingRatio = 0.4f, stiffness = 520f, visibilityThreshold = Offset(0.1f, 0.1f))
 
 private const val SHADOW_TILE_W = 75
 private const val SHADOW_TILE_H = 45
@@ -121,51 +127,62 @@ fun AppTile(
     showLabel: Boolean,
     /** How much a focused icon grows: less in the dock, where the glass lens frames it. */
     focusScale: Float = 0.17f,
+    /** True while the OK button is held down on this icon for subtle tactile compression. */
+    pressed: Boolean = false,
     /** 0 over the Top Shelf art, 1 over the grid's light grey: the label turns dark. */
     labelOnLight: () -> Float = { 0f },
     /** False while the icon is scrolled off the screen: it is then not drawn at all. */
     onScreen: () -> Boolean = { true },
 ) {
+    val reduced = LocalReducedMotion.current
     val ax = remember { Animatable(x) }
     val ay = remember { Animatable(y) }
-    LaunchedEffect(x, y) {
-        launch { ax.animateTo(x, Motion.Reorder) }
-        launch { ay.animateTo(y, Motion.Reorder) }
+    LaunchedEffect(x, y, reduced) {
+        if (reduced) {
+            ax.snapTo(x)
+            ay.snapTo(y)
+        } else {
+            launch { ax.animateTo(x, Motion.Reorder) }
+            launch { ay.animateTo(y, Motion.Reorder) }
+        }
     }
     val focus = animateFloatAsState(if (focused) 1f else 0f, Motion.Focus, label = "focus")
     val lift = animateFloatAsState(if (moving) 1f else 0f, Motion.Focus, label = "lift")
+    val press = animateFloatAsState(if (pressed) 1f else 0f, Motion.Press, label = "press")
     val tilt = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     val nudge = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
 
     // An icon the focus leaves settles back flat. Its tilt and nudge used to stop where they were
     // when the next press came first, so icons passed over stayed a little turned (and, turned,
     // kept drawing through an offscreen layer).
-    LaunchedEffect(enter) {
-        if (enter.dir == Dir.None) {
-            if (tilt.value != Offset.Zero) tilt.animateTo(Offset.Zero, Motion.Tilt)
+    LaunchedEffect(enter, reduced) {
+        if (reduced || enter.dir == Dir.None) {
+            if (reduced) tilt.snapTo(Offset.Zero)
+            else if (tilt.value != Offset.Zero) tilt.animateTo(Offset.Zero, Motion.Tilt)
             return@LaunchedEffect
         }
         tilt.snapTo(Offset(enter.dir.x, enter.dir.y) * 7f)
         tilt.animateTo(Offset.Zero, Motion.Tilt)
     }
-    LaunchedEffect(bump) {
-        if (bump.dir == Dir.None) {
-            if (nudge.value != Offset.Zero) nudge.animateTo(Offset.Zero, spring(dampingRatio = 0.4f, stiffness = 520f))
+    LaunchedEffect(bump, reduced) {
+        if (reduced || bump.dir == Dir.None) {
+            if (reduced) nudge.snapTo(Offset.Zero)
+            else if (nudge.value != Offset.Zero) nudge.animateTo(Offset.Zero, Nudge)
             return@LaunchedEffect
         }
         val d = Offset(bump.dir.x, bump.dir.y)
         coroutineScope {
             launch {
-                nudge.animateTo(d * 7f, tween(90, easing = FastOutSlowInEasing))
-                nudge.animateTo(Offset.Zero, spring(dampingRatio = 0.4f, stiffness = 520f))
+                nudge.animateTo(d * 7f, tween(80, easing = Motion.StrongEaseOut))
+                nudge.animateTo(Offset.Zero, Nudge)
             }
             launch {
-                tilt.animateTo(d * 6f, tween(90, easing = FastOutSlowInEasing))
+                tilt.animateTo(d * 6f, tween(80, easing = Motion.StrongEaseOut))
                 tilt.animateTo(Offset.Zero, Motion.Tilt)
             }
         }
     }
-    val wiggle: State<Float>? = if (editing && !moving) {
+    val wiggle: State<Float>? = if (editing && !moving && !reduced) {
         rememberInfiniteTransition(label = "wiggle")
             .animateFloat(0f, 2f * PI.toFloat(), infiniteRepeatable(tween(300, easing = LinearEasing)), label = "w")
     } else {
@@ -188,20 +205,20 @@ fun AppTile(
             .graphicsLayer {
                 // A hidden layer is skipped entirely: icons scrolled off the screen cost nothing.
                 alpha = if (onScreen()) 1f else 0f
-                val s = 1f + focusScale * focus.value + 0.08f * lift.value
+                val s = (1f + focusScale * focus.value + 0.08f * lift.value) * (1f - 0.055f * press.value)
                 scaleX = s
                 scaleY = s
-                translationX = nudge.value.x.dp.toPx()
-                translationY = nudge.value.y.dp.toPx() - 4.dp.toPx() * lift.value
-                rotationY = tilt.value.x
-                rotationX = -tilt.value.y
-                rotationZ = wiggle?.let { sin(it.value + phase) * 1.3f } ?: 0f
+                translationX = if (reduced) 0f else nudge.value.x.dp.toPx()
+                translationY = (if (reduced) 0f else nudge.value.y.dp.toPx()) - 4.dp.toPx() * lift.value
+                rotationY = if (reduced) 0f else tilt.value.x
+                rotationX = if (reduced) 0f else -tilt.value.y
+                rotationZ = if (reduced) 0f else wiggle?.let { sin(it.value + phase) * 1.3f } ?: 0f
                 cameraDistance = 18f * density
             },
     ) {
         // Only a lifted icon casts the deep tvOS shadow; skipping it on resting icons removes most of
         // the grid's overdraw.
-        if (lit) TileShadow(shadow, { focus.value }, { lift.value })
+        if (lit) TileShadow(shadow, { focus.value }, { lift.value }, { press.value })
         // The icon's rounded rects are drawn in a layer of their own while it tilts. The GPU draws
         // a rounded rect analytically only without perspective; under the tilt Skia rasterized
         // each one on the CPU and uploaded it as a texture, on every frame. In the layer they are
@@ -218,11 +235,20 @@ fun AppTile(
                         setLocalMatrix(Matrix().apply { setScale(size.width / app.art.width, size.height / app.art.height) })
                     }
                     val artBrush = ShaderBrush(art)
-                    val rim = Rim(size, radius.x, 1.2.dp.toPx())
+                    val rim = Rim(size, radius.x, RIM_WIDTH.dp.toPx())
+                    // Only a picture made for exactly this size is this icon, pixel for pixel.
+                    val rest = app.rest?.takeIf { it.width == size.width.roundToInt() && it.height == size.height.roundToInt() }
                     onDrawBehind {
-                        drawRoundRect(artBrush, cornerRadius = radius)
-                        // A lit icon's rim is TileRim's.
-                        if (!lit) rim.draw(this, alpha = 0.2f)
+                        if (!lit && rest != null) {
+                            // At rest the icon is one picture (restingTile): the GPU shapes every pixel
+                            // of a rounded rect, and the icons at rest were half of what a frame of
+                            // the grid cost it.
+                            drawImage(rest)
+                        } else {
+                            drawRoundRect(artBrush, cornerRadius = radius)
+                            // A lit icon's rim is TileRim's.
+                            if (!lit) rim.draw(this, alpha = REST_RIM)
+                        }
                     }
                 },
         ) {
@@ -233,7 +259,7 @@ fun AppTile(
         }
     }
     // The colour follows the background every frame without recomposing; the shadow switches once.
-    val onLight by remember { derivedStateOf { labelOnLight() > 0.5f } }
+    val onLight by remember { derivedStateOf { lit && labelOnLight() > 0.5f } }
     if (showLabel) BasicText(
         app.label,
         Modifier
@@ -258,15 +284,16 @@ fun AppTile(
 
 /** A lit icon's shadow: one image, faded and dropped as a layer as the icon lifts. */
 @Composable
-private fun BoxScope.TileShadow(shadow: ImageBitmap, focus: () -> Float, lift: () -> Float) {
+private fun BoxScope.TileShadow(shadow: ImageBitmap, focus: () -> Float, lift: () -> Float, press: () -> Float = { 0f }) {
     Spacer(
         Modifier
             .matchParentSize()
             .graphicsLayer {
                 val f = focus().coerceIn(0f, 1.2f)
                 val l = lift()
-                alpha = (0.62f * f + 0.45f * l).coerceIn(0f, 0.9f)
-                translationY = (4f + 12f * f + 8f * l).dp.toPx()
+                val p = press().coerceIn(0f, 1f)
+                alpha = (0.62f * f + 0.45f * l - 0.12f * p).coerceIn(0f, 0.9f)
+                translationY = (4f + 12f * f + 8f * l - 5f * p).dp.toPx()
                 // Each draw fades on its own: an offscreen buffer would also cut the shadow at the icon's edges.
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
@@ -329,19 +356,56 @@ private fun BoxScope.TileRim(focus: () -> Float) {
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
             .drawWithCache {
-                val rim = Rim(size, Grid.TILE_RADIUS.dp.toPx(), 1.2.dp.toPx())
+                val rim = Rim(size, Grid.TILE_RADIUS.dp.toPx(), RIM_WIDTH.dp.toPx())
                 onDrawBehind { rim.draw(this) }
             },
     )
 }
 
+/** The rim's width in dp, how bright it is from the top left corner to the bottom right, and how faint on an icon at rest. */
+private const val RIM_WIDTH = 1.2f
+private val RimStops = arrayOf(
+    0f to Color.White.copy(alpha = 0.9f),
+    0.35f to Color.White.copy(alpha = 0.16f),
+    0.75f to Color.White.copy(alpha = 0.05f),
+    1f to Color.White.copy(alpha = 0.4f),
+)
+private const val REST_RIM = 0.2f
+
+/**
+ * An icon as it rests on the home screen, in its rounded shape with its faint rim, as one picture:
+ * exactly what [AppTile] draws for an icon that isn't lit, drawn once here so the GPU only has to
+ * copy it. [art] is the icon's artwork (not yet on the GPU), [pxPerDp] the screen's design scale.
+ */
+fun restingTile(art: Bitmap, pxPerDp: Float): Bitmap {
+    val w = (Grid.TILE_W * pxPerDp).roundToInt()
+    val h = (Grid.TILE_H * pxPerDp).roundToInt()
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    val radius = Grid.TILE_RADIUS * pxPerDp
+    // As Compose sets up its paints.
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG or Paint.FILTER_BITMAP_FLAG)
+    paint.shader = BitmapShader(art, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP).apply {
+        setLocalMatrix(Matrix().apply { setScale(w.toFloat() / art.width, h.toFloat() / art.height) })
+    }
+    canvas.drawRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radius, radius, paint)
+    val width = RIM_WIDTH * pxPerDp
+    paint.shader = LinearGradient(
+        0f, 0f, w.toFloat(), h.toFloat(),
+        IntArray(RimStops.size) { RimStops[it].second.toArgb() }, FloatArray(RimStops.size) { RimStops[it].first },
+        android.graphics.Shader.TileMode.CLAMP,
+    )
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = width
+    paint.alpha = (REST_RIM * 255f).roundToInt()
+    canvas.drawRoundRect(width / 2f, width / 2f, w - width / 2f, h - width / 2f, radius - width / 2f, radius - width / 2f, paint)
+    return out
+}
+
 /** The glass rim just inside an icon's edge (so a layer's bounds never cut it), brightest at the top left. */
 private class Rim(size: Size, radius: Float, private val width: Float) {
     private val brush = Brush.linearGradient(
-        0f to Color.White.copy(alpha = 0.9f),
-        0.35f to Color.White.copy(alpha = 0.16f),
-        0.75f to Color.White.copy(alpha = 0.05f),
-        1f to Color.White.copy(alpha = 0.4f),
+        *RimStops,
         start = Offset.Zero,
         end = Offset(size.width, size.height),
     )

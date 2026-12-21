@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
@@ -53,6 +54,8 @@ import kotlin.math.min
  * @param restsAt where the surface comes to rest (top left, from the screen's top left), for one that
  *   slides or scales in: it then shows the backdrop under that place throughout, so its glass stays
  *   the same while it moves and a layer holding it is not redrawn on every frame of the animation.
+ * @param restsEndTop where the surface's top-right edge rests (from the screen's top left), for a
+ *   right-aligned surface whose width changes (the status capsule) so it skips `onGloballyPositioned`.
  */
 fun Modifier.liquidGlass(
     shape: Shape,
@@ -62,6 +65,7 @@ fun Modifier.liquidGlass(
     highlight: () -> Float = { 0f },
     sampleOffset: () -> Offset = { Offset.Zero },
     restsAt: DpOffset? = null,
+    restsEndTop: DpOffset? = null,
 ): Modifier = composed {
     val transition = LocalBackdropTransition.current
     // With a transition (the home screen) the shaders follow it in the draw phase; reading the
@@ -70,7 +74,8 @@ fun Modifier.liquidGlass(
     val screen = LocalScreenPx.current
     val origin = remember { mutableStateOf(Offset.Zero) }
     val band = remember { BandMask() }
-    (if (restsAt == null) onGloballyPositioned { origin.value = it.positionInRoot() } else this)
+    val shaders = remember { GlassShaders() }
+    (if (restsAt == null && restsEndTop == null) onGloballyPositioned { origin.value = it.positionInRoot() } else this)
         .drawWithCache {
             val outline = shape.createOutline(size, layoutDirection, this)
             val clip = Path().apply { addOutline(outline) }
@@ -94,30 +99,35 @@ fun Modifier.liquidGlass(
                 1f to Color.Black.copy(alpha = 0.07f),
             )
             val rimWidth = 1.1.dp.toPx()
-            // Reading the transition here rebuilds these shaders whenever the backdrop changes.
+            // Reading the transition here rebuilds shader references only when the backdrop changes.
             val backdrop = if (transition != null) transition.current else fallback
             val outgoing = transition?.previous
-            val body = backdrop?.let { ImageShader(it.frost) }
-            val refraction = backdrop?.let { ImageShader(it.frost) }
-            val old = outgoing?.let { ImageShader(it.frost) }
-            val bodyBrush = body?.let { ShaderBrush(it) }
-            val oldBrush = old?.let { ShaderBrush(it) }
+            val cur = backdrop?.let { shaders.current(it.frost) }
+            val old = outgoing?.let { shaders.outgoing(it.frost) }
+            if (outgoing == null) shaders.clearOutgoing()
             val matrix = Matrix()
             onDrawBehind {
-                if (backdrop != null && body != null && refraction != null && bodyBrush != null) {
-                    val o = (restsAt?.let { Offset(it.x.toPx(), it.y.toPx()) } ?: origin.value) + sampleOffset()
-                    val p = if (outgoing != null) transition?.progress?.value ?: 1f else 1f
-                    if (outgoing != null && old != null && oldBrush != null && p < 1f) {
-                        old.place(outgoing, screen, o, size, 1f + lens, matrix)
-                        drawOutline(outline, oldBrush)
+                if (backdrop != null && cur != null) {
+                    val baseOrigin = when {
+                        restsAt != null -> Offset(restsAt.x.toPx(), restsAt.y.toPx())
+                        restsEndTop != null -> Offset(restsEndTop.x.toPx() - size.width, restsEndTop.y.toPx())
+                        else -> origin.value
                     }
-                    body.place(backdrop, screen, o, size, 1f + lens, matrix)
-                    drawOutline(outline, bodyBrush, alpha = p)
+                    val o = baseOrigin + sampleOffset()
+                    val p = if (outgoing != null) transition?.progress?.value ?: 1f else 1f
+                    if (outgoing != null && old != null && p < 1f) {
+                        old.body.place(outgoing, screen, o, size, 1f + lens, matrix)
+                        drawOutline(outline, old.brush)
+                    }
+                    cur.body.place(backdrop, screen, o, size, 1f + lens, matrix)
+                    drawOutline(outline, cur.brush, alpha = p)
                     // Edge band: the backdrop squeezed in from beyond the rim.
-                    refraction.place(backdrop, screen, o, size, 0.72f, matrix)
-                    if (edge > 0f) {
-                        bandPaint.shader = refraction
-                        clipPath(clip) { drawIntoCanvas { band.draw(it.nativeCanvas, size, corner, edge, bandPaint) } }
+                    cur.refraction?.let { ref ->
+                        ref.place(backdrop, screen, o, size, 0.72f, matrix)
+                        if (edge > 0f) {
+                            bandPaint.shader = ref
+                            clipPath(clip) { drawIntoCanvas { band.draw(it.nativeCanvas, size, corner, edge, bandPaint) } }
+                        }
                     }
                 }
                 drawOutline(outline, lerp(tintOf?.invoke() ?: tint, Color.White.copy(alpha = 0.94f), highlight()))
@@ -125,6 +135,34 @@ fun Modifier.liquidGlass(
                 drawOutline(outline, rim, style = Stroke(rimWidth))
             }
         }
+}
+
+private class CachedGlassShader(
+    val image: ImageBitmap,
+    val body: Shader,
+    val refraction: Shader?,
+    val brush: ShaderBrush,
+)
+
+private class GlassShaders {
+    private var cur: CachedGlassShader? = null
+    private var old: CachedGlassShader? = null
+
+    fun current(image: ImageBitmap): CachedGlassShader {
+        cur?.takeIf { it.image === image }?.let { return it }
+        val body = ImageShader(image)
+        return CachedGlassShader(image, body, ImageShader(image), ShaderBrush(body)).also { cur = it }
+    }
+
+    fun outgoing(image: ImageBitmap): CachedGlassShader {
+        old?.takeIf { it.image === image }?.let { return it }
+        val body = ImageShader(image)
+        return CachedGlassShader(image, body, null, ShaderBrush(body)).also { old = it }
+    }
+
+    fun clearOutgoing() {
+        old = null
+    }
 }
 
 /**

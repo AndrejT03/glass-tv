@@ -2,6 +2,7 @@ package com.andrej.glasstv.screensaver
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.PixelFormat
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.view.Choreographer
@@ -49,6 +50,8 @@ class LiquidGlView(context: Context, palette: WavePalette) : GLSurfaceView(conte
 
     init {
         setEGLContextClientVersion(2)
+        setEGLConfigChooser(8, 8, 8, 8, 0, 0)
+        holder.setFormat(PixelFormat.RGBX_8888)
         holder.setFixedSize(960, 540)
         setRenderer(LiquidRenderer(palette))
         renderMode = RENDERMODE_WHEN_DIRTY
@@ -82,6 +85,9 @@ private class LiquidRenderer(palette: WavePalette) : GLSurfaceView.Renderer {
         .apply { put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0) }
     private val start = System.nanoTime()
     private var program = 0
+    private var uTimeLoc = -1
+    private var uResLoc = -1
+    private var aPosLoc = -1
     private var width = 960f
     private var height = 540f
 
@@ -97,11 +103,22 @@ private class LiquidRenderer(palette: WavePalette) : GLSurfaceView.Renderer {
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glDisable(GLES20.GL_DITHER)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
         program = GLES20.glCreateProgram().also {
             GLES20.glAttachShader(it, compile(GLES20.GL_VERTEX_SHADER, VERTEX))
             GLES20.glAttachShader(it, compile(GLES20.GL_FRAGMENT_SHADER, FRAGMENT))
             GLES20.glLinkProgram(it)
         }
+        uTimeLoc = GLES20.glGetUniformLocation(program, "uTime")
+        uResLoc = GLES20.glGetUniformLocation(program, "uRes")
+        aPosLoc = GLES20.glGetAttribLocation(program, "aPos")
+        GLES20.glUseProgram(program)
+        GLES20.glUniform3fv(GLES20.glGetUniformLocation(program, "uColors"), 12, colors, 0)
+        GLES20.glUniform1fv(GLES20.glGetUniformLocation(program, "uAlpha"), 4, alphas, 0)
+        GLES20.glUniform2fv(GLES20.glGetUniformLocation(program, "uGlow"), 1, glow, 0)
     }
 
     override fun onSurfaceChanged(gl: GL10?, w: Int, h: Int) {
@@ -113,14 +130,10 @@ private class LiquidRenderer(palette: WavePalette) : GLSurfaceView.Renderer {
     override fun onDrawFrame(gl: GL10?) {
         GLES20.glUseProgram(program)
         val t = ((System.nanoTime() - start) / 1e9).toFloat() % 3600f
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uTime"), t)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(program, "uRes"), width, height)
-        GLES20.glUniform3fv(GLES20.glGetUniformLocation(program, "uColors"), 12, colors, 0)
-        GLES20.glUniform1fv(GLES20.glGetUniformLocation(program, "uAlpha"), 4, alphas, 0)
-        GLES20.glUniform2fv(GLES20.glGetUniformLocation(program, "uGlow"), 1, glow, 0)
-        val pos = GLES20.glGetAttribLocation(program, "aPos")
-        GLES20.glEnableVertexAttribArray(pos)
-        GLES20.glVertexAttribPointer(pos, 2, GLES20.GL_FLOAT, false, 0, quad)
+        GLES20.glUniform1f(uTimeLoc, t)
+        GLES20.glUniform2f(uResLoc, width, height)
+        GLES20.glEnableVertexAttribArray(aPosLoc)
+        GLES20.glVertexAttribPointer(aPosLoc, 2, GLES20.GL_FLOAT, false, 0, quad)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
     }
 
@@ -143,23 +156,19 @@ private class LiquidRenderer(palette: WavePalette) : GLSurfaceView.Renderer {
         // Same construction as the bundled wallpapers: translucent glass bands with a specular
         // rim that catches the light at the crests, slowly drifting.
         const val FRAGMENT = """
-            #ifdef GL_FRAGMENT_PRECISION_HIGH
-            precision highp float;
-            #else
             precision mediump float;
-            #endif
-            uniform vec2 uRes;
-            uniform float uTime;
-            uniform vec3 uColors[12];
-            uniform float uAlpha[4];
-            uniform vec2 uGlow;
+            uniform highp vec2 uRes;
+            uniform highp float uTime;
+            uniform mediump vec3 uColors[12];
+            uniform mediump float uAlpha[4];
+            uniform mediump vec2 uGlow;
 
             const float TAU = 6.2831853;
 
-            vec3 band(vec3 col, vec2 uv, float base, float a1, float f1, float a2, float f2, float edge,
+            vec3 band(vec3 col, highp vec2 uv, float base, float a1, float f1, float a2, float f2, float edge,
                       float ph, vec3 ca, vec3 cb, float alpha) {
                 if (alpha <= 0.0) return col;
-                float x = uv.x;
+                highp float x = uv.x;
                 float s1 = TAU * f1 * x + ph;
                 float s2 = TAU * f2 * x + ph * 1.7 - uTime * 0.05;
                 float y = base + a1 * sin(s1) + a2 * sin(s2) + 0.012 * sin(uTime * 0.11 + ph);
@@ -179,9 +188,9 @@ private class LiquidRenderer(palette: WavePalette) : GLSurfaceView.Renderer {
             }
 
             void main() {
-                vec2 uv = gl_FragCoord.xy / uRes;
+                highp vec2 uv = gl_FragCoord.xy / uRes;
                 uv.y = 1.0 - uv.y;
-                float t = uTime;
+                highp float t = uTime;
                 vec3 col = mix(uColors[0], uColors[1], uv.y * 0.85 + uv.x * 0.15);
                 vec2 ga = vec2(0.2 + 0.05 * sin(t * 0.07), 0.15 + 0.04 * cos(t * 0.05));
                 vec2 gb = vec2(0.8 + 0.05 * cos(t * 0.06), 0.3 + 0.05 * sin(t * 0.08));
@@ -195,9 +204,9 @@ private class LiquidRenderer(palette: WavePalette) : GLSurfaceView.Renderer {
                 col = band(col, uv, 0.87, 0.055, 0.80, 0.014, 2.20, 0.8, 4.6 - t * 0.06, uColors[10], uColors[11], uAlpha[3]);
 
                 col *= clamp(1.0 - 0.35 * ((uv.x - 0.5) * (uv.x - 0.5) + (uv.y - 0.45) * (uv.y - 0.45)) * 1.6, 0.0, 1.0);
-                col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
-                float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)) + t) * 43758.5453);
-                gl_FragColor = vec4(col + (n - 0.5) / 160.0, 1.0);
+                col = max(vec3(0.0), pow(clamp(col, 0.0, 1.0) + vec3(0.0001), vec3(0.454545)) - vec3(0.01518)) * 1.0154;
+                highp float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy + vec2(t * 13.7, 0.0), vec2(0.06711056, 0.00583715))));
+                gl_FragColor = vec4(col + (ign - 0.5) / 160.0, 1.0);
             }
         """
     }

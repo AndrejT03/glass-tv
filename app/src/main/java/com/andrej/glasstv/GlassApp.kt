@@ -27,6 +27,7 @@ import com.andrej.glasstv.ui.AppFonts
 import com.andrej.glasstv.ui.EN
 import com.andrej.glasstv.ui.MK
 import com.andrej.glasstv.ui.home.Grid
+import com.andrej.glasstv.ui.home.restingTile
 import com.andrej.glasstv.ui.glass.TopShelfStore
 import com.andrej.glasstv.ui.glass.WallpaperStore
 
@@ -65,8 +66,8 @@ class GlassApp : Application() {
     var screenOn by mutableStateOf(true)
         private set
 
-    /** The iPhone app's way in, on the home network. */
-    lateinit var remote: RemoteServer
+    /** The iPhone app's way in, on the home network (null in standalone builds without Glass). */
+    var remote: RemoteServer? = null
         private set
 
     override fun onCreate() {
@@ -75,7 +76,7 @@ class GlassApp : Application() {
         AppFonts.load(this)
         prefs = Prefs(this)
         picture = TvPicture(prefs)
-        apps = AppsRepository(this, prefs, Grid.artWidth(resources.displayMetrics.widthPixels))
+        apps = AppsRepository(this, prefs, Grid.artWidth(resources.displayMetrics.widthPixels)) { restingTile(it, resources.displayMetrics.widthPixels / 960f) }
         wallpapers = WallpaperStore(this)
         topShelf = TopShelfStore(this)
         inputs = TvInputs(this, prefs).also { it.start() }
@@ -101,7 +102,9 @@ class GlassApp : Application() {
         }
         val screenActions = IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }
         ContextCompat.registerReceiver(this, screen, screenActions, ContextCompat.RECEIVER_NOT_EXPORTED)
-        remote = RemoteServer(this).also { it.start() }
+        if (BuildConfig.ENABLE_REMOTE) {
+            remote = RemoteServer(this).also { it.start() }
+        }
         // Opening the aerials' disk cache reads its index, slow on the TV: start it now, so the screen
         // saver and the live wallpaper never wait for it.
         Thread({ AerialCache.get(this) }, "aerial-cache").start()

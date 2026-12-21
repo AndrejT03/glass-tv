@@ -1,9 +1,7 @@
 package com.andrej.glasstv.quicksettings
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -72,6 +70,7 @@ import com.andrej.glasstv.remote.TvSound
 import com.andrej.glasstv.ui.DisplayFont
 import com.andrej.glasstv.ui.Glyph
 import com.andrej.glasstv.ui.GlyphIcon
+import com.andrej.glasstv.ui.LocalReducedMotion
 import com.andrej.glasstv.ui.LocalStrings
 import com.andrej.glasstv.ui.Motion
 import com.andrej.glasstv.ui.Palette
@@ -192,10 +191,6 @@ fun DrawScope.drawQuickShadeOf(image: ImageBitmap, alpha: Float) {
     )
 }
 
-/** Each choice rises into place with a soft settle, as the control center's tiles drop into theirs. */
-private val Rise = spring<Float>(dampingRatio = 0.76f, stiffness = 380f)
-private const val STAGGER_MS = 22L
-
 /**
  * The quick settings of the TCL remote's button right of 0, in place of TCL's own bar: tvOS 26's
  * player controls over the picture. "Quick Settings" at the left (where tvOS names the show), the
@@ -208,13 +203,18 @@ private const val STAGGER_MS = 22L
  */
 @Composable
 fun BoxScope.QuickSettingsPanel(model: QuickSettingsModel, shown: Boolean) {
+    val reduced = LocalReducedMotion.current
     val appear = remember { Animatable(0f) }
-    LaunchedEffect(shown) {
-        if (shown) appear.animateTo(1f, Motion.Panel) else appear.animateTo(0f, tween(160, easing = FastOutLinearInEasing))
+    LaunchedEffect(shown, reduced) {
+        if (shown) {
+            if (reduced) appear.animateTo(1f, tween(160, easing = Motion.StrongEaseOut)) else appear.animateTo(1f, Motion.Panel)
+        } else {
+            appear.animateTo(0f, tween(160, easing = Motion.StrongEaseOut))
+        }
     }
     // An open list takes the title, the buttons and the bar away, as the sleep timer's does the
     // control center's tiles.
-    val away by animateFloatAsState(if (model.list != null) 1f else 0f, tween(200, easing = Motion.EaseOut), label = "qsAway")
+    val away by animateFloatAsState(if (model.list != null) 1f else 0f, tween(180, easing = Motion.StrongEaseOut), label = "qsAway")
     // Where each tab starts, in px from the left, for its list to rise from.
     val tabs = remember { mutableStateMapOf<QuickPill, Int>() }
     // The volume as the TV has it, also when the remote's own volume buttons change it meanwhile.
@@ -229,7 +229,7 @@ fun BoxScope.QuickSettingsPanel(model: QuickSettingsModel, shown: Boolean) {
         Modifier.fillMaxSize().graphicsLayer {
             val p = appear.value
             alpha = p.coerceIn(0f, 1f)
-            translationY = (1f - p) * 18.dp.toPx()
+            translationY = if (reduced) 0f else (1f - p) * 16.dp.toPx()
             compositingStrategy = CompositingStrategy.ModulateAlpha
         },
     ) {
@@ -270,6 +270,7 @@ private fun Title(lift: Float, modifier: Modifier) {
 @Composable
 private fun RoundButton(button: QuickButton, lift: Float, focused: Boolean, modifier: Modifier) {
     val strings = LocalStrings.current
+    val reduced = LocalReducedMotion.current
     val cx = RIGHT - BUTTON / 2f - (QuickButton.entries.size - 1 - button.ordinal) * BUTTON_PITCH
     val focus = animateFloatAsState(if (focused) 1f else 0f, Motion.Focus, label = "qsButton")
     LitGlass(
@@ -305,7 +306,9 @@ private fun RoundButton(button: QuickButton, lift: Float, focused: Boolean, modi
             .width(NAME_W.dp)
             .damageBounds(0.dp, 0.dp, 0.dp, 0.dp)
             .graphicsLayer {
-                alpha = focus.value.coerceIn(0f, 1f)
+                val f = focus.value.coerceIn(0f, 1f)
+                alpha = f
+                translationY = if (reduced) 0f else (1f - f) * 4.dp.toPx()
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             },
         style = CaptionStyle.copy(textAlign = if (nameLeft < cx - NAME_W / 2f) TextAlign.End else TextAlign.Center),
@@ -481,7 +484,7 @@ private fun Tabs(model: QuickSettingsModel, shown: Boolean, tabs: SnapshotStateM
 private fun Tab(label: String, value: String?, scale: Float, width: Float, left: Float, focused: Boolean, opened: Boolean, enabled: Boolean) {
     val focus = animateFloatAsState(if (focused) 1f else 0f, Motion.Focus, label = "qsTab")
     // The tab whose list is open stays a little lit under it.
-    val open = animateFloatAsState(if (opened) 1f else 0f, tween(180), label = "qsTabOpen")
+    val open = animateFloatAsState(if (opened) 1f else 0f, tween(160, easing = Motion.StrongEaseOut), label = "qsTabOpen")
     LitGlass(
         focus,
         grow = 0.06f,
@@ -504,6 +507,7 @@ private fun Tab(label: String, value: String?, scale: Float, width: Float, left:
 @Composable
 private fun Choices(model: QuickSettingsModel, tabs: Map<QuickPill, Int>) {
     val strings = LocalStrings.current
+    val reduced = LocalReducedMotion.current
     // The list on the screen: the open one, or the last one while it goes.
     val last = remember { arrayOf<QuickPill?>(null) }
     model.list?.let { last[0] = it }
@@ -527,7 +531,7 @@ private fun Choices(model: QuickSettingsModel, tabs: Map<QuickPill, Int>) {
                 chosen = i == chosen,
                 focused = open && model.option == i,
                 shown = open,
-                delayMs = 30L + fromTab * STAGGER_MS,
+                delayMs = if (reduced) 0L else Motion.staggerMs(fromTab, 16, 72),
                 x = left,
                 top = LIST_BOTTOM - ROW_H - fromTab * ROW_PITCH,
             )
@@ -537,13 +541,14 @@ private fun Choices(model: QuickSettingsModel, tabs: Map<QuickPill, Int>) {
 
 @Composable
 private fun ChoiceRow(name: String, chosen: Boolean, focused: Boolean, shown: Boolean, delayMs: Long, x: Int, top: Float) {
+    val reduced = LocalReducedMotion.current
     val appear = remember { Animatable(0f) }
-    LaunchedEffect(shown) {
+    LaunchedEffect(shown, reduced) {
         if (shown) {
-            delay(delayMs)
-            appear.animateTo(1f, Rise)
+            if (!reduced && delayMs > 0L) delay(delayMs)
+            if (reduced) appear.animateTo(1f, tween(140, easing = Motion.StrongEaseOut)) else appear.animateTo(1f, Motion.Rise)
         } else {
-            appear.animateTo(0f, tween(120, easing = FastOutLinearInEasing))
+            appear.animateTo(0f, tween(140, easing = Motion.StrongEaseOut))
         }
     }
     val focus = animateFloatAsState(if (focused) 1f else 0f, Motion.Focus, label = "qsChoice")
@@ -556,10 +561,10 @@ private fun ChoiceRow(name: String, chosen: Boolean, focused: Boolean, shown: Bo
             .graphicsLayer {
                 val p = appear.value
                 alpha = p.coerceIn(0f, 1f)
-                val s = 0.9f + 0.1f * p
+                val s = if (reduced) 1f else 0.92f + 0.08f * p
                 scaleX = s
                 scaleY = s
-                translationY = (1f - p) * 12.dp.toPx()
+                translationY = if (reduced) 0f else (1f - p) * 12.dp.toPx()
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             },
     ) {

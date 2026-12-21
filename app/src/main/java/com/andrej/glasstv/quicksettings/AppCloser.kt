@@ -8,6 +8,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import com.andrej.glasstv.GlassApp
 import com.andrej.glasstv.HomeActivity
 import com.andrej.glasstv.ui.DisplayFont
+import com.andrej.glasstv.ui.LocalReducedMotion
 import com.andrej.glasstv.ui.LocalStrings
 import com.andrej.glasstv.ui.Motion
 import com.andrej.glasstv.ui.OverlayWindow
@@ -296,15 +298,19 @@ private class Outcome(val stopped: Boolean, val cleared: Boolean)
 @Composable
 private fun Cover(app: OpenApp?, outcome: Outcome?, shown: Boolean) {
     val strings = LocalStrings.current
+    val reduced = LocalReducedMotion.current
     val dark = remember { Animatable(0f) }
     LaunchedEffect(shown) {
-        if (shown) dark.animateTo(1f, tween(COVER_IN_MS, easing = Motion.EaseOut)) else dark.animateTo(0f, tween(COVER_OUT_MS))
+        if (shown) dark.animateTo(1f, tween(COVER_IN_MS, easing = Motion.StrongEaseOut)) else dark.animateTo(0f, tween(COVER_OUT_MS, easing = Motion.StrongEaseOut))
     }
     Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = dark.value)) }) {
         if (app == null) return@Box
         Column(
             Modifier.align(Alignment.Center).graphicsLayer {
                 alpha = dark.value
+                val s = if (reduced) 1f else 0.94f + 0.06f * dark.value
+                scaleX = s
+                scaleY = s
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             },
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -320,7 +326,13 @@ private fun Cover(app: OpenApp?, outcome: Outcome?, shown: Boolean) {
                 outcome.stopped -> strings.closed
                 else -> strings.couldNotClose
             }
-            BasicText(caption, style = CaptionStyle, maxLines = 1)
+            Crossfade(
+                caption,
+                animationSpec = tween(160, easing = Motion.StrongEaseOut),
+                label = "closeOutcome",
+            ) { text ->
+                BasicText(text, style = CaptionStyle, maxLines = 1)
+            }
         }
     }
 }
@@ -343,7 +355,7 @@ private const val ICON = 76f
 
 /** The cover darkening, and clearing again onto the home screen. */
 private const val COVER_IN_MS = 240
-private const val COVER_OUT_MS = 320
+private const val COVER_OUT_MS = 260
 
 private val NameStyle = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 26.sp, letterSpacing = (-0.3).sp, color = Palette.Label)
 private val CaptionStyle = TextStyle(fontFamily = TextFont, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = Palette.Secondary)

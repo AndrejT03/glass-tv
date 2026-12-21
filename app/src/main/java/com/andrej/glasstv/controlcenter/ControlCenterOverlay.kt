@@ -24,7 +24,6 @@ import com.andrej.glasstv.ui.Motion
 import com.andrej.glasstv.ui.OverlayWindow
 import com.andrej.glasstv.ui.Sounds
 import com.andrej.glasstv.ui.stringsFor
-import kotlinx.coroutines.delay
 
 /**
  * The control center over any app, for the remote's Home button held down (as the TV button is on
@@ -49,10 +48,9 @@ class ControlCenterOverlay(private val service: AccessibilityService) {
             val shade = remember { Animatable(0f) }
             LaunchedEffect(shown) {
                 if (shown) {
-                    shade.animateTo(1f, tween(260, easing = Motion.EaseOut))
+                    shade.animateTo(1f, tween(220, easing = Motion.StrongEaseOut))
                 } else {
-                    delay(50)
-                    shade.animateTo(0f, tween(240))
+                    shade.animateTo(0f, tween(190, easing = Motion.StrongEaseOut))
                 }
             }
             Canvas(Modifier.fillMaxSize()) { drawControlShade(CONTROL_SHADE * shade.value) }
@@ -74,7 +72,7 @@ class ControlCenterOverlay(private val service: AccessibilityService) {
         model.ambient.close()
         isOpen = false
         shown = false
-        window.hide(afterMs = 380)
+        window.hide(afterMs = 240)
     }
 
     /** A key while the control center is open: true when it is the control center's. */

@@ -31,6 +31,12 @@ class InputsMenuModel(private val inputs: () -> List<TvInput>, private val recen
     var expanded by mutableStateOf(false)
         private set
 
+    /** Boundary rubber-band feedback when pressing Up at the top or Down at the bottom. */
+    var bumpDir by mutableIntStateOf(0)
+        private set
+    var bumpNonce by mutableIntStateOf(0)
+        private set
+
     /**
      * The inputs with a device on them, then More for the rest (the inputs with nothing plugged in,
      * and the three apps opened last); everything once More has been chosen.
@@ -47,12 +53,17 @@ class InputsMenuModel(private val inputs: () -> List<TvInput>, private val recen
     fun reset() {
         expanded = false
         index = 0
+        bumpDir = 0
     }
 
-    /** One row up or down; false at either end. */
+    /** One row up or down; false at either end (emitting a subtle boundary bump). */
     fun move(step: Int): Boolean {
         val next = index + step
-        if (next !in rows().indices) return false
+        if (next !in rows().indices) {
+            bumpDir = if (step < 0) -1 else 1
+            bumpNonce++
+            return false
+        }
         index = next
         return true
     }

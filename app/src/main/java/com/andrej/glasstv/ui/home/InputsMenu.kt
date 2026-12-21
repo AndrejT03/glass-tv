@@ -33,6 +33,7 @@ import com.andrej.glasstv.inputs.InputsList
 import com.andrej.glasstv.inputs.drawCornerOf
 import com.andrej.glasstv.inputs.drawCornerShade
 import com.andrej.glasstv.inputs.shadeAt
+import com.andrej.glasstv.ui.LocalReducedMotion
 import com.andrej.glasstv.ui.Motion
 import com.andrej.glasstv.ui.glass.boxBlur
 import kotlinx.coroutines.CompletableDeferred
@@ -166,26 +167,30 @@ private fun toned(image: Bitmap, k: Float, lift: Float): Bitmap {
  */
 @Composable
 fun BoxScope.InputsMenu(c: HomeController, frost: Frost) {
+    val reduced = LocalReducedMotion.current
     val open = c.panel == Panel.Inputs
     // The list in (or on its way out), and the menu there at all.
     var shown by remember { mutableStateOf(false) }
     var present by remember { mutableStateOf(false) }
-    // Once opened, the list stays composed while hidden, as the one over other apps does: composing
-    // it and measuring its text again took the TV's main thread ~100 ms at every opening.
+    // Once opened (or lazily pre-warmed after settle), the list stays composed while hidden so the
+    // very first open avoids composing and measuring SF Pro text during the frost transition.
     var composed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(1500L)
+        composed = true
+    }
 
-    LaunchedEffect(open) {
+    LaunchedEffect(open, reduced) {
         if (open) {
             present = true
             composed = true
-            frost.holding = true
             frost.capture()
-            launch { frost.amount.animateTo(1f, tween(240, easing = Motion.EaseOut)) }
+            frost.holding = true
+            launch { frost.amount.animateTo(1f, tween(if (reduced) 140 else 210, easing = Motion.StrongEaseOut)) }
             shown = true
         } else if (present) {
             shown = false
-            delay(50)
-            frost.amount.animateTo(0f, tween(220))
+            frost.amount.animateTo(0f, tween(if (reduced) 120 else 170, easing = Motion.StrongEaseOut))
             frost.clear()
             frost.holding = false
             present = false
@@ -199,5 +204,5 @@ fun BoxScope.InputsMenu(c: HomeController, frost: Frost) {
             if (image != null) drawCornerOf(image, a) else drawCornerShade(0.8f * a)
         }
     }
-    if (composed) InputsList(c.inputsMenu, shown)
+    if (composed) InputsList(c.inputsMenu, shown) { c.pressing && open }
 }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -86,14 +87,14 @@ fun LandscapesSaver(clock: SaverClock, skips: Flow<Int>, fast: Boolean, onEmpty:
         if (shots.isEmpty()) return@LaunchedEffect
         val n = shots.size
         val file = shots[index.mod(n)]
-        val image = photos.get(file) ?: return@LaunchedEffect
+        val photo = photos.getPhoto(file) ?: return@LaunchedEffect
         val start = withFrameMillis { it }
         // Stepping again mid-dissolve: whichever photo is more on screen is the one that leaves.
         leaving = if (fade.value < 0.5f && leaving != null) leaving else shown
-        shown = Shot(image, if (file.name.hashCode() % 2 == 0) 1f else -1f, start, LAYOUTS[index.mod(LAYOUTS.size)])
+        shown = Shot(photo.image, photo.backdrop, if (file.name.hashCode() % 2 == 0) 1f else -1f, start, LAYOUTS[index.mod(LAYOUTS.size)])
         launch {
-            photos.get(shots[(index + 1).mod(n)])
-            photos.get(shots[(index - 1).mod(n)])
+            photos.getPhoto(shots[(index + 1).mod(n)])
+            photos.getPhoto(shots[(index - 1).mod(n)])
         }
         fade.snapTo(0f)
         fade.animateTo(1f, tween(if (stepped) 700 else 1800))
@@ -115,19 +116,33 @@ fun LandscapesSaver(clock: SaverClock, skips: Flow<Int>, fast: Boolean, onEmpty:
             // The clock moves with the photos, in the same dissolve: two layers at most, however fast
             // Left/Right are pressed (each clock is a full-screen layer).
             SaverClock.Big -> {
-                val from = leaving?.layout
-                val to = shown?.layout
-                if (from != null && from != to) FadingClock(from) { 1f - fade.value }
-                if (to != null) FadingClock(to) { if (from == null || from == to) 1f else fade.value }
+                val from = leaving
+                val to = shown
+                if (from != null && to != null && from.layout != to.layout) {
+                    CompositionLocalProvider(LocalSaverBackdrop provides from.backdrop) {
+                        FadingClock(from.layout, entering = false, animateMount = false) { 1f - fade.value }
+                    }
+                }
+                if (to != null) {
+                    CompositionLocalProvider(LocalSaverBackdrop provides to.backdrop) {
+                        FadingClock(to.layout, entering = true, animateMount = true) { if (from == null || from.layout == to.layout) 1f else fade.value }
+                    }
+                }
             }
-            SaverClock.Small -> SmallClock(index)
+            SaverClock.Small -> CompositionLocalProvider(LocalSaverBackdrop provides shown?.backdrop) { SmallClock(index) }
             SaverClock.Off -> Unit
         }
     }
 }
 
 /** A photo on screen: drifting left or right as it pushes in, from the frame it appeared on; where the clock goes. */
-private class Shot(val image: ImageBitmap, val drift: Float, val start: Long, val layout: ClockLayout)
+private class Shot(
+    val image: ImageBitmap,
+    val backdrop: SaverBackdrop,
+    val drift: Float,
+    val start: Long,
+    val layout: ClockLayout,
+)
 
 /** Ken Burns: the photo slowly pushes in over 17 seconds and drifts a little sideways. */
 @Composable
@@ -148,19 +163,26 @@ private fun PushIn(shot: Shot, now: () -> Long, alpha: () -> Float = { 1f }) {
     }
 }
 
+internal class DecodedPhoto(
+    val image: ImageBitmap,
+    val backdrop: SaverBackdrop,
+)
+
 /**
  * Decoded photos kept around the ones on screen, so stepping with Left/Right and moving on to the
  * next photo show a picture that is already decoded (a 4K still takes the TV a few hundred ms).
  */
 internal class Photos(private val width: Int, private val keep: Int) {
-    private val decoded = object : LinkedHashMap<File, ImageBitmap>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<File, ImageBitmap>?) = size > keep
+    private val decoded = object : LinkedHashMap<File, DecodedPhoto>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<File, DecodedPhoto>?) = size > keep
     }
     private val lock = Mutex()
 
-    suspend fun get(file: File): ImageBitmap? = lock.withLock {
-        decoded[file] ?: decode(file, width)?.also { decoded[file] = it }
+    suspend fun getPhoto(file: File): DecodedPhoto? = lock.withLock {
+        decoded[file] ?: decodePhoto(file, width)?.also { decoded[file] = it }
     }
+
+    suspend fun get(file: File): ImageBitmap? = getPhoto(file)?.image
 }
 
 /** The black seam between two photos of the Portraits row while it glides. */
@@ -187,11 +209,14 @@ fun PortraitsSaver(clock: SaverClock, skips: Flow<Int>, fast: Boolean, onEmpty: 
     // How far (0..1) the row has glided from the photo at [index] towards the next one.
     val slide = remember { Animatable(0f) }
     val gliding by remember { derivedStateOf { slide.value > 0f } }
+    var currentBackdrop by remember { mutableStateOf<SaverBackdrop?>(null) }
+    var nextBackdrop by remember { mutableStateOf<SaverBackdrop?>(null) }
     // The photos either side are decoded ahead, so a glide never brings in an empty page.
     LaunchedEffect(shots.isNotEmpty(), index) {
         if (shots.isEmpty()) return@LaunchedEffect
-        photos.get(shots[(index + 1).mod(shots.size)])
-        photos.get(shots[(index - 1).mod(shots.size)])
+        currentBackdrop = photos.getPhoto(shots[index.mod(shots.size)])?.backdrop
+        nextBackdrop = photos.getPhoto(shots[(index + 1).mod(shots.size)])?.backdrop
+        photos.getPhoto(shots[(index - 1).mod(shots.size)])
     }
     LaunchedEffect(shots.isNotEmpty()) {
         if (shots.isEmpty()) return@LaunchedEffect
@@ -225,10 +250,21 @@ fun PortraitsSaver(clock: SaverClock, skips: Flow<Int>, fast: Boolean, onEmpty: 
         val moving = Math.floorDiv(index + 1, CLOCK_EVERY) != place
         when (clock) {
             SaverClock.Big -> {
-                FadingClock(LAYOUTS[place.mod(LAYOUTS.size)]) { if (moving) 1f - slide.value else 1f }
-                if (gliding && moving) FadingClock(LAYOUTS[(place + 1).mod(LAYOUTS.size)]) { slide.value }
+                CompositionLocalProvider(LocalSaverBackdrop provides currentBackdrop) {
+                    FadingClock(
+                        LAYOUTS[place.mod(LAYOUTS.size)],
+                        entering = !(gliding && moving),
+                        animateMount = true,
+                        mountDelayMs = 40L,
+                    ) { if (moving) 1f - slide.value else 1f }
+                }
+                if (gliding && moving) {
+                    CompositionLocalProvider(LocalSaverBackdrop provides nextBackdrop) {
+                        FadingClock(LAYOUTS[(place + 1).mod(LAYOUTS.size)], entering = true, animateMount = false) { slide.value }
+                    }
+                }
             }
-            SaverClock.Small -> SmallClock(place)
+            SaverClock.Small -> CompositionLocalProvider(LocalSaverBackdrop provides currentBackdrop) { SmallClock(place) }
             SaverClock.Off -> Unit
         }
     }
@@ -246,6 +282,25 @@ private fun Page(file: File, photos: Photos, k: Int, slide: () -> Float) {
         // Only while some of it is on screen.
         if (abs(k - slide()) < 1f) image?.let { drawCover(it) }
     }
+}
+
+internal suspend fun decodePhoto(file: File, width: Int): DecodedPhoto? = withContext(Dispatchers.IO) {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= width) sample *= 2
+    val sw = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
+        inSampleSize = sample
+        inPreferredConfig = Bitmap.Config.ARGB_8888
+    }) ?: return@withContext null
+    // Create the software-readable 480x270 snapshot BEFORE uploading the display copy to HARDWARE.
+    val small = Bitmap.createScaledBitmap(sw, 480, 270, true)
+    val display = if (android.os.Build.VERSION.SDK_INT >= 28) {
+        sw.copy(Bitmap.Config.HARDWARE, false)?.also { sw.recycle() } ?: sw
+    } else {
+        sw
+    }
+    DecodedPhoto(display.asImageBitmap(), SaverBackdrop(file.path, small))
 }
 
 internal suspend fun decode(file: File, width: Int): ImageBitmap? = withContext(Dispatchers.IO) {

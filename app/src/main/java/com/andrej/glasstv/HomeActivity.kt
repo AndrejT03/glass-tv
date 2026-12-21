@@ -190,9 +190,11 @@ class HomeActivity : ComponentActivity(), HomeActions {
         runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
     }
 
-    override fun startScreensaver(preview: Boolean) {
+    override fun startScreensaver(preview: Boolean, colorPicker: Boolean, clockPreview: Boolean) {
         handler.removeCallbacks(idle)
-        startActivity(ScreensaverActivity.intent(this, preview))
+        startActivity(ScreensaverActivity.intent(this, preview, colorPicker, clockPreview))
+        @Suppress("DEPRECATION")
+        overridePendingTransition(R.anim.saver_enter, R.anim.saver_exit)
     }
 
     override fun control(tile: Tile): Boolean {

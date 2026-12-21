@@ -29,6 +29,14 @@
         <intent>
             <action android:name="com.android.tv.action.VIEW_INPUTS" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="vnd.android.cursor.item/channel" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="vnd.android.cursor.dir/channel" />
+        </intent>
         <!-- TCL's settings, whose sound and speaker choices the quick settings open. -->
         <package android:name="com.android.tv.settings" />
     </queries>

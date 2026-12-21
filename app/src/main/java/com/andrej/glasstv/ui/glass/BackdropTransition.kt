@@ -1,9 +1,9 @@
 package com.andrej.glasstv.ui.glass
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import com.andrej.glasstv.ui.Motion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -46,7 +46,7 @@ fun rememberBackdropTransition(target: Backdrop?): BackdropTransition {
         t.current = target
         if (t.previous == null) return@LaunchedEffect
         t.progress.snapTo(0f)
-        t.progress.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
+        t.progress.animateTo(1f, tween(300, easing = Motion.StrongEaseOut))
         t.previous = null
     }
     return t

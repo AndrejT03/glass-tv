@@ -17,7 +17,6 @@ import com.andrej.glasstv.quicksettings.QuickBackdrop
 import com.andrej.glasstv.quicksettings.drawQuickShade
 import com.andrej.glasstv.quicksettings.drawQuickShadeOf
 import com.andrej.glasstv.ui.Motion
-import kotlinx.coroutines.delay
 
 /**
  * The home screen under the quick settings (the TCL remote's button right of 0): the controls are a
@@ -39,10 +38,9 @@ fun BoxScope.QuickSettingsFrost(c: HomeController, frost: Frost) {
             present = true
             frost.holding = true
             frost.capture()
-            frost.amount.animateTo(1f, tween(260, easing = Motion.EaseOut))
+            frost.amount.animateTo(1f, tween(220, easing = Motion.StrongEaseOut))
         } else if (present) {
-            delay(50)
-            frost.amount.animateTo(0f, tween(240))
+            frost.amount.animateTo(0f, tween(190, easing = Motion.StrongEaseOut))
             frost.clear()
             frost.holding = false
             present = false

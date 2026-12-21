@@ -317,8 +317,9 @@ made the Default; the TV's performance), the inputs (OK switches, a long press r
 (opening them, and the last one), the screen savers (choosing one, starting it, and while it is on the
 previous or next shot or stop, the Start button's glass flowing into those three; the Dynamic
 Wallpaper's picture as a row of rounded squares, each picture as it looks at this hour, the frames
-brought from the TV once, about 14 MB, into the app's caches) and the launcher's
-settings, with the TV's own screens to open on it. The app speaks the TV's language. It follows
+brought from the TV once, about 14 MB, into the app's caches) and the cable box's remote. The
+launcher's settings, with the TV's own screens to open on it, open from the gear to the right of the
+TV's name. The app speaks the TV's language. It follows
 Apple's design principles: Power Off and Restart, rare and asked about first, are a low row so the
 volume, picture and light fit the first screen; a choice (sound mode, preset, sleep timer, the light's
 switch, settings) shows at once while the TV takes it, and the TV's answer replaces it or puts back what
@@ -368,6 +369,55 @@ preset), and the sound mode is followed as it changes (a ContentObserver on
 the light, three buttons open Glass's control center, inputs menu and quick settings on the TV, as
 their remote buttons do (`POST /v1/open` with `controlCenter`, `inputs`, `quickSettings`).
 
+The remote (Далечински) is the TV's remote, in any app on the TV, not only Glass. It isn't a tab:
+the tab bar holds Controls, Inputs, Screen saver and Settings and collapses to the current tab's
+button at the left while a tab scrolls down (back on the way up, or with a tap), and the remote opens
+from a round light glass button at the right: above the bar while it is open, and down in line with
+the collapsed bar's button, at its size, while it is collapsed, moving with the bar (SwiftUI doesn't
+say whether the bar is collapsed: `TabBarReader` in RootView.swift watches which of the bar's two
+glass pieces iOS shows, and leaves the button above the bar if it can't find them; each
+tab's content has room at the bottom to scroll clear of it). It grows out of the button into a
+full-screen view (a zoom transition) with ✕ at the top left; `glassremote://remote` opens it too.
+A swipe down on the touch surface moves the TV's focus and never closes it. Glass can't
+press keys in other apps, so the phone talks to Google's Android TV Remote Service on the TV itself
+(the service Google's own phone remotes use; `ios/GlassRemote/Model/Remote/`). Its look is the Siri
+Remote's: a glass touch surface (a swipe moves the focus a step every 40 pt, the first after 24, a
+flick carries on for up to three, a tap is OK, a touch held still holds OK down for the TV's long
+press; a light follows the finger and the glass gives a little each step), or, from the button at
+the top left, the clickpad's four arrows around OK (an arrow held repeats, as the TV's remote does).
+Under it Back and the TV button (Home; held, it opens Glass's control center, as on Apple TV),
+Play/Pause and Mute, and the volume rocker (held, it keeps going; the TV shows its own volume). Then
+Glass's inputs menu, control center and quick settings, and the keyboard: what is typed goes into
+the TV's text field as it is typed, starting from the text the field has (Return is Enter); when the
+TV puts up its keyboard the phone's comes up by itself, with the field's hint, and goes when the TV's
+does. While the phone's remote is connected, the TV's keyboard is the remote service's own
+(`ImeBridgeService`, "Use the keyboard on your mobile device"); it is TCL's again once the phone goes. Power at the top right is Glass's (as the Controls
+tab's). The title's subtitle says what is on the TV: the input, the app, or the home screen.
+
+The service only takes remotes it has paired with. Pairing (port 6467, Google's "Polo" protocol) is
+once: the TV shows six hexadecimal characters, typed on the phone; the phone makes an RSA key in its
+keychain and a certificate for it (`RemoteIdentity.swift`, valid from 2020 so a TV whose clock is
+behind takes it), and the secret is SHA-256 over both certificates' moduli and exponents and the last
+four characters of the code, the first two being a check on it (so a typo is caught on the phone).
+From then on the remote (port 6466) is a TLS connection with that certificate and length-prefixed
+protobuf messages, written by hand (`Proto.swift`, `RemoteProtocol.swift`): the TV says what it is
+(TCL "Smart TV Pro", service 7.00) and the phone answers with what it can do (keys, the keyboard,
+power, volume, app links); the TV sends its volume (of 100, and muted), whether it is on, the app in
+front, and pings every 5 s. A key is `RemoteKeyInject` with Android's key code, short, or down and up
+for a hold: the TV sees a real key held, so it repeats and makes long presses (Glass's context menu
+on a tile). The keyboard: the TV says a field has its keyboard with the app's `RemoteImeKeyInject`
+carrying the field (its hint and text), every change of the text with message 22, and a
+`RemoteImeBatchEdit` with counters 0 when the keyboard goes. The phone's edits are batch edits with
+counters 0, which the TV takes as keys at the cursor: `end − start` Deletes, then the text typed
+(read out of the service, `ImeFeature$ClientMessageHandler.executeBatchEdit`; edits with the TV's own
+counters are dropped as "the input field has changed"), so the phone sends what changed from what it
+last left in the field. The phone connects only while the Remote tab is on screen,
+and a TV that turns the certificate away twice (it forgot the phone) asks for pairing again. The
+service turns away connections from the TV itself (`TcpServer.isLocal`: loopback, or one of the
+TV's own addresses), so nothing on the TV could relay for the phone, and on the emulator, which the
+Mac reaches only through adb (loopback), only pairing can be tried; a debug build with
+`-remoteDemo YES` shows the remote as connected and logs what it would send.
+
 Two widgets of quick controls for the Home Screen (Брзи контроли): round buttons with icons only, the
 words kept for VoiceOver. Small: power, mute, the screen saver and the light, under the TV's name and
 its volume. Medium: power and mute beside the volume (a capsule with its level between round − and +),
@@ -412,6 +462,26 @@ signed with one's own certificate when installing it. The app and its widgets
 (`com.andrej.glassremote.widgets`) share the app group `group.com.andrej.glassremote`, which the ad hoc
 signature carries for the signing tool to keep; without it the app works and the widgets ask to open
 it. A tool that renames the group (AltStore) notes it in `ALTAppGroups`, which both read.
+
+The app opens on Glass's mark on black. Once iOS has faded its launch screen out and the TV's first state
+has come in (or 0.6 s have passed), the mark draws back and the viewer flies through the TV's screen into
+the app (`LaunchReveal`). It plays in a window of its own over a still picture of the app, moving plain
+layers with Core Animation, so that nothing has to be redrawn while it moves. The launch screen's picture
+is drawn from the same measures (`GlassMark`) by `tools/make_launch_mark.swift`.
+
+The Cable tab is a remote for the cable box, through the Wi-Fi universal IR remote (Tuya, in Smart
+Life) that points at it. Tuya lets another app in only through a cloud project of the household's own:
+free, made once at platform.tuya.com, with IoT Core and IR Control Hub Open Service added and the Smart
+Life account linked to it. Its Access ID and Secret are typed into the tab and kept in this iPhone's
+keychain; keys go from the phone to Tuya's cloud (`ios/GlassRemote/Model/Cable/`), so they need the
+internet, one at a time and in the order pressed, so that the digits of a channel arrive as typed. The
+keys are the remote's own as Smart Life has them, from the code library or learned: what a key does is
+worked out from its name, a key the remote lacks is dimmed, and those without a place of their own are
+listed by name on the last page. The household's scenes in Smart Life that press the remote's keys
+become a page of channels, in the order of the channels their digits dial, and a touch runs the scene
+(a scene that only presses a key the remote already shows, channel up say, is left out). The little light between power and mute is lit while a key goes out,
+and the number being typed grows out of it. In debug builds `-tuyaBase http://127.0.0.1:PORT` points
+the app at a stand-in for Tuya's cloud.
 
 ## Testing the screen savers
 
@@ -522,7 +592,37 @@ The TV has a small PowerVR GPU and no RuntimeShader (Android 12), so:
   home screen (not over an HDMI picture, which is secure);
 - an icon the focus leaves settles back flat (its tilt and nudge used to freeze where the next press
   found them), the lens finishes its glide when the focus leaves the dock, and a Top Shelf dissolve
-  that the next one interrupts finishes in a moment instead of jumping to full.
+  that the next one interrupts finishes in a moment instead of jumping to full;
+- a rounded rect costs the TV's GPU about ten times a plain picture of the same size (it shapes
+  every pixel of one): redrawing the grid once took it 15.7 ms, 7.3 ms of that for the 24 icons at
+  rest (their art in a rounded rect, and the rim) and 5.5 ms for the shelf's three dock-sized ones.
+  An icon at rest is now one picture, drawn once when its art is (`restingTile`), and so is the
+  shelf (`shelfGlass`); a lit icon is drawn as before. The grid redraws in 4.3 ms, the dock's screen
+  in 6.3 ms (7.9 before), and with the panel at 60 Hz moving between the dock and the grid shows
+  60 frames a second (about 50 before, the GPU 17–20 ms a frame). Screenshots before and after
+  differ only in how the corners' edge pixels are smoothed;
+- the panel isn't always at Android's 60 Hz: after HDMI 1 has shown the cable box's 50 Hz picture it
+  stays at 50 Hz (until a video at 60 plays, the aerial screen saver for one) while Android goes on
+  timing frames 16.7 ms apart. Frames then queue for the screen; half a second into an animation
+  the queue is full, and from there every fifth frame was drawn for a moment twice as far on as
+  the others (17, 17, 17, 17, 33 ms, each shown for 20): whatever still moved stuttered ten times a
+  second. `PacedFrameClock` (`ui/Motion.kt`, every window's frame clock) sees the queue fill by the
+  moments Android leaves out and from then spaces the frame times as far apart as the frames really
+  come (20 ms), until they come one after another again. At 60 Hz it changes nothing. With
+  `atrace -a com.andrej.glasstv view`, the counter `paced_step_us` shows the steps and the
+  composer's `VSYNCT` the panel's real period;
+- springs stop when what is left can't be seen (the grid's scroll within 0.1 dp, the lens within
+  0.2 dp as it sits on whole pixels, an icon's tilt within 0.05°): to Compose's default hundredth
+  they ran on for a quarter of a second, the lens and the scroll redrawing the whole screen. A move
+  along the dock draws for 770 ms instead of 960;
+- the control center's memory ring shows the percent beside it. Following every reading it moved a
+  fraction of a degree each second, a 700 ms glide each time, and an open control center redrew the
+  whole screen 37 times a second for as long as it stayed open; now nothing is drawn until the
+  figure changes;
+- to find what a screen costs the GPU, switch parts of it off in their draw lambdas (a state read
+  there) and redraw the window a frame at a time (`window.decorView.invalidate()` every 150 ms):
+  the app's "GPU completion" wait in `atrace gfx` is then that frame's GPU time. Frames of a
+  running animation queue behind each other and read ~18 ms whatever they draw.
 
 ## Dynamic wallpapers
 
@@ -548,11 +648,15 @@ SIL Open Font License, stand in. A font at `fonts/clock.ttf` (or `.otf`) overrid
 ## Build
 
 ```bash
-JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" ./gradlew assembleRelease
+JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" ./gradlew :app:assembleRelease
 ```
 
-The APK is `app/build/outputs/apk/release/app-release.apk`. A debug build started with
-`--ez demo true` adds placeholder tiles for previewing the grid on an emulator.
+The APK is `app/build/outputs/apk/release/app-release.apk` (targets Android 14 / API 34, `minSdk 26`).
+By default it builds as a **standalone TV launcher** without the phone remote server (`ENABLE_REMOTE=false`,
+no HTTP port 7676 or `_glass._tcp` Bonjour advertising). To include the Glass iPhone remote server, pass
+`-PenableRemote=true`.
+
+A debug build started with `--ez demo true` adds placeholder tiles for previewing the grid on an emulator.
 
 Assets are generated by the scripts in `tools/` (wallpapers and banner, navigation sounds, the
 aerial list from Apple's `resources-16.tar` manifest, and `grab_frames.py` for picking new
@@ -587,6 +691,11 @@ tools/push_dynamic.sh 192.168.100.125:5555
 adb -s 192.168.100.125:5555 shell appops set com.andrej.glasstv APP_AUTO_START allow
 adb -s 192.168.100.125:5555 shell settings put secure screensaver_components com.andrej.glasstv/.screensaver.GlassDreamService
 adb -s 192.168.100.125:5555 shell settings put secure screensaver_default_component com.andrej.glasstv/.screensaver.GlassDreamService
+# Google TV's own screen saver (Ambient mode) switched off, not removed, so only Glass's are offered
+# and nothing puts it back in Glass's place (`pm enable com.google.android.apps.tv.dreamx` undoes it).
+adb -s 192.168.100.125:5555 shell pm disable-user --user 0 com.google.android.apps.tv.dreamx
+# To check: this starts the system screen saver now, and `dumpsys dreams` names the one running.
+#   adb -s 192.168.100.125:5555 shell am start -n com.android.systemui/.Somnambulator
 # The control center's Wi-Fi tile: Android names the network only to apps allowed the location.
 adb -s 192.168.100.125:5555 shell pm grant com.andrej.glasstv android.permission.ACCESS_FINE_LOCATION
 # Its Ambient Light tiles: the LED strip is reached over Bluetooth.

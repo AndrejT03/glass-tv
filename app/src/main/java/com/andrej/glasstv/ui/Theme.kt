@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -51,6 +53,11 @@ object AppFonts {
     var display: FontFamily = InterDisplay
         private set
     private var rounded: File? = null
+    private var futura: File? = null
+    private var bodoni: File? = null
+    private var nikeTf: Typeface? = null
+    private var typographTf: Typeface? = null
+    private var utilityTf: Typeface? = null
 
     /** Picks up SF Pro if it is on the TV. Called once, before any text is drawn. */
     fun load(context: Context) {
@@ -62,6 +69,11 @@ object AppFonts {
             display = sfPro(sf, opticalSize = 80f)
         }
         rounded = File(dir, "SFNSRounded.ttf").takeIf { it.isFile && it.length() > 0 }
+        futura = File(dir, "Futura.ttc").takeIf { it.isFile && it.length() > 0 }
+        bodoni = File(dir, "Bodoni72.ttc").takeIf { it.isFile && it.length() > 0 }
+        nikeTf = null
+        typographTf = null
+        utilityTf = null
     }
 
     /**
@@ -77,6 +89,81 @@ object AppFonts {
             return FontFamily(Font(file, FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(if (custom != null) 530 else SF_MEDIUM))))
         }
         return FontFamily(Font(R.font.nunito, FontWeight.Medium, variationSettings = FontVariation.Settings(FontVariation.weight(580))))
+    }
+
+    /**
+     * Nike Digital watch face typeface: Apple/macOS Futura Condensed ExtraBold (TTC index 4) when
+     * pushed via tools/push_fonts.sh, or fonts/nike.{ttf,otf}, falling back to OFL Barlow Condensed Black.
+     */
+    fun nikeTypeface(context: Context): Typeface {
+        nikeTf?.let { return it }
+        val custom = context.getExternalFilesDir("fonts")?.listFiles()
+            ?.firstOrNull { it.nameWithoutExtension == "nike" && it.extension in setOf("ttf", "otf") }
+        val resolved = custom?.let { runCatching { Typeface.createFromFile(it) }.getOrNull() }
+            ?: futura?.let { runCatching { Typeface.Builder(it).setTtcIndex(4).build() }.getOrNull() }
+            ?: context.resources.getFont(R.font.nike_condensed)
+        return resolved.also { nikeTf = it }
+    }
+
+    /**
+     * Typograph (Classic) watch face typeface: optional fonts/typograph.{ttf,otf} override, then
+     * OFL Bodoni Moda at display poster instance (wght=900, opsz=96 — closest 1:1 match for the
+     * classic poster Didone numerals), with Bodoni 72 Bold (TTC index 2) / static fallback.
+     */
+    @OptIn(ExperimentalTextApi::class)
+    fun typographTypeface(context: Context): Typeface {
+        typographTf?.let { return it }
+        val custom = context.getExternalFilesDir("fonts")?.listFiles()
+            ?.firstOrNull { it.nameWithoutExtension == "typograph" && it.extension in setOf("ttf", "otf") }
+        val bodoniModa = runCatching {
+            val family = FontFamily(
+                Font(
+                    R.font.typograph_didone,
+                    FontWeight.Bold,
+                    variationSettings = FontVariation.Settings(
+                        FontVariation.weight(700),
+                        FontVariation.Setting("opsz", 24f),
+                    ),
+                ),
+            )
+            createFontFamilyResolver(context).resolve(family, FontWeight.Bold).value as? Typeface
+        }.getOrNull()
+        val resolved = custom?.let { runCatching { Typeface.createFromFile(it) }.getOrNull() }
+            ?: bodoniModa
+            ?: bodoni?.let { runCatching { Typeface.Builder(it).setTtcIndex(2).build() }.getOrNull() }
+            ?: context.resources.getFont(R.font.typograph_didone)
+        return resolved.also { typographTf = it }
+    }
+
+    /**
+     * Classic Utility analog watch numeral typeface: SF Pro Rounded SemiBold (590) when available
+     * on the TV, falling back to bundled Nunito SemiBold (660).
+     */
+    @OptIn(ExperimentalTextApi::class)
+    fun utilityTypeface(context: Context): Typeface {
+        utilityTf?.let { return it }
+        val file = rounded
+        val resolved = runCatching {
+            val family = if (file != null) {
+                FontFamily(
+                    Font(
+                        file,
+                        FontWeight.SemiBold,
+                        variationSettings = FontVariation.Settings(FontVariation.weight(590)),
+                    ),
+                )
+            } else {
+                FontFamily(
+                    Font(
+                        R.font.nunito,
+                        FontWeight.SemiBold,
+                        variationSettings = FontVariation.Settings(FontVariation.weight(660)),
+                    ),
+                )
+            }
+            createFontFamilyResolver(context).resolve(family, FontWeight.SemiBold).value as? Typeface
+        }.getOrNull() ?: context.resources.getFont(R.font.nunito)
+        return resolved.also { utilityTf = it }
     }
 
     /**
@@ -130,6 +217,9 @@ object Type {
 /** Screen size in real pixels, used to map glass sampling onto the wallpaper. */
 val LocalScreenPx = staticCompositionLocalOf { Size(1920f, 1080f) }
 
+/** Whether the system animator scale is 0 (reduce movement while keeping gentle opacity transitions). */
+val LocalReducedMotion = staticCompositionLocalOf { false }
+
 /**
  * Lays everything out on a fixed 960x540 canvas (1 dp = 1/960 of the screen width), so the
  * tvOS proportions are identical on any TV resolution or density. Every window of Glass starts
@@ -137,6 +227,8 @@ val LocalScreenPx = staticCompositionLocalOf { Size(1920f, 1080f) }
  */
 @Composable
 fun DesignScale(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val reduced = remember(context) { Motion.isReducedMotion(context) }
     val config: Configuration = LocalConfiguration.current
     val density = LocalDensity.current.density
     val widthPx = config.screenWidthDp * density
@@ -144,6 +236,7 @@ fun DesignScale(content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalDensity provides Density(widthPx / 960f, 1f),
         LocalScreenPx provides Size(widthPx, heightPx),
+        LocalReducedMotion provides reduced,
     ) {
         // Passes the window's constraints on as they are, so the content lays out as it did at the root.
         Box(Modifier.fillMaxSize().semanticsForScreenReaders(), propagateMinConstraints = true) { content() }

@@ -35,7 +35,6 @@ import com.andrej.glasstv.ui.EN
 import com.andrej.glasstv.ui.Motion
 import com.andrej.glasstv.ui.OverlayWindow
 import com.andrej.glasstv.ui.Sounds
-import kotlinx.coroutines.delay
 
 /**
  * The quick settings over any app, for the TCL remote's button right of 0 (in place of TCL's own
@@ -69,10 +68,9 @@ class QuickSettingsOverlay(private val service: AccessibilityService) {
             val shade = remember { Animatable(0f) }
             LaunchedEffect(shown) {
                 if (shown) {
-                    shade.animateTo(1f, tween(260, easing = Motion.EaseOut))
+                    shade.animateTo(1f, tween(220, easing = Motion.StrongEaseOut))
                 } else {
-                    delay(50)
-                    shade.animateTo(0f, tween(240))
+                    shade.animateTo(0f, tween(190, easing = Motion.StrongEaseOut))
                 }
             }
             Canvas(Modifier.fillMaxSize()) { if (!overHome) drawQuickShade(QUICK_SHADE * shade.value) }
@@ -99,7 +97,7 @@ class QuickSettingsOverlay(private val service: AccessibilityService) {
         HomeActivity.front?.quickSettings(false)
         isOpen = false
         shown = false
-        window.hide(afterMs = 380)
+        window.hide(afterMs = 240)
     }
 
     /** A key while the quick settings are open: true when it is theirs. */

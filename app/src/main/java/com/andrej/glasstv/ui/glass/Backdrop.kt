@@ -205,7 +205,7 @@ private fun meanLuma(luma: FloatArray, left: Float, top: Float, right: Float, bo
 class WallpaperInfo(val id: String, val name: String)
 
 val WALLPAPERS = listOf(
-    WallpaperInfo(WallpaperStore.AERIAL, "Apple Aerial"),
+    WallpaperInfo(WallpaperStore.AERIAL, "Apple TV"),
     WallpaperInfo("tahoe", "Tahoe"),
     WallpaperInfo("dusk", "Dusk"),
     WallpaperInfo("sunrise", "Sunrise"),
